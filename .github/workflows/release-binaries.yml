@@ -5,6 +5,7 @@ on:
     branches: [main, dev]
     paths-ignore:
       - 'docs/**'
+      - '**/*.md'
       - 'zensical.yml'
       - '.github/requirements-docs.txt'
       - 'pyproject.toml'
