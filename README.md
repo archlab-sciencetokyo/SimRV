@@ -186,10 +186,11 @@ The TUI supports interactive stepping, breakpoints, live register/pipeline/cache
 | **A** | ✅ Supported | Atomic memory operations (`LR`/`SC`, `AMO` word/doubleword) |
 | **C** | ✅ Supported | Compressed 16-bit instruction decode and execution |
 | **F / D** | ✅ Supported | Single/double precision, FP CSRs, and RNE/RTZ/RDN/RUP/RMM rounding modes |
-| **V** | ⚠️ Partial | Substantial RVV 1.0 subset with configurable VLEN (32–1024 bits); see compliance scope |
+| **V** | ✅ Supported | RISC-V Vector 1.0 (`V`) with configurable VLEN (32–1024 bits), `Zvfhmin`, `Zvbb`, `Zvkt` |
 | **B** | ✅ Supported | Bit manipulation (`Zba`, `Zbb`, `Zbc`, `Zbs`) |
-| **Privileged** | ✅ Supported | Machine, Supervisor, User, and Hypervisor modes (`M`/`S`/`U`/`H`), CSRs, traps, PMP |
-| **Sv32 / Sv39** | ✅ Supported | Hardware MMU page table walker & TLB translation (plus Bare mode) |
+| **RVA23 ISA** | ✅ Supported | `Zicond`, `Zcb`, `Zfa`, `Zfhmin`, `Zic64b`, `CMO`, `Zawrs`, `Zkt`, `Zimop`/`Zcmop`, `Supm` |
+| **Privileged** | ✅ Supported | `M`/`S`/`U`/`H` modes, `Sstc`, `Sscofpmf`, `Ssnpm`, `Sha` hypervisor, CSRs, traps, PMP |
+| **MMU (Sv32–Sv57)** | ✅ Supported | Hardware page-table walker & TLB (`Sv32`, `Sv39`, `Sv48`, `Sv57`, Bare) with `Svnapot`, `Svpbmt`, `Svade`, `Svinval`, two-stage `H` |
 
 ---
 
@@ -214,6 +215,19 @@ simrv -m hello.elf --lockstep
 ```
 
 Use `--spike-bin` and `--spike-elf` to override the Spike binary or comparison ELF. Lockstep and GDB are mutually exclusive.
+
+---
+
+## 3.x Roadmap
+
+Following the 3.0.0 GA release, the 3.x series focuses on companion tooling, broader host coverage, cycle-accurate ISA qualification, and reproducible performance:
+
+- **3.1 Beta & Companion Binaries**: Dedicated polish for companion tools (`simrv-benchmark`, `simrv-tools`, `simrv-act`, `simrv-vector`, `simrv-parity`, `simrv-config-wizard`), including aligned setup vs. runtime benchmark timing, UTC timestamps + version metadata in JSON reports, Raspberry Pi 5 / ARM64 presets, and CI cycle-accurate smoke coverage (`3stage`/`5stage`).
+- **Full Cycle-Accurate RVA23 Qualification**: Closing remaining cycle-mode ACT4 edge cases (`Ssnpm` pointer masking, two-stage translation, `S_Zicntr`) and qualifying multi-hart atomicity and wide-access fault precision for `Zacas` and `Zabha`.
+- **Optional RVA23 Extensions**: Expanding cycle-accurate and functional verification for optional U64/S64 expansions (`Svadu`, `Zfh`/`Zvfh`, vector cryptography) beyond the mandatory RVA23 baseline.
+- **Native Performance & RTL Parity**: Evaluating PGO/ThinLTO and host-tuned AArch64/x86_64 execution against Spike alongside expanded RTL parity and microarchitectural model presets.
+
+See [`TODO.md`](TODO.md) and the [compliance scope](docs/architecture/compliance.md) for active milestones and detailed verification boundaries.
 
 ---
 

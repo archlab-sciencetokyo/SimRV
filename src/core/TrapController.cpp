@@ -119,8 +119,6 @@ auto sign_extend_return_pc(const ArchState& state, simrv::xlen::VirtAddr pc) noe
         case csr_addr(Csr::Sireg4):
         case csr_addr(Csr::Sireg5):
         case csr_addr(Csr::Sireg6):
-        case csr_addr(Csr::Scontext):
-        case csr_addr(Csr::Stopi):
         case csr_addr(Csr::Sstateen0):
         case csr_addr(Csr::Sstateen1):
         case csr_addr(Csr::Sstateen2):
@@ -885,10 +883,10 @@ auto TrapController::check_csr_access(const ArchState& state, simrv::xlen::CsrNu
             address == csr_addr(Csr::Hideleg) || address == csr_addr(Csr::Hie) ||
             address == csr_addr(Csr::Hcounteren) || address == csr_addr(Csr::Htimedelta) ||
             address == csr_addr(Csr::Hgeie) || (address == csr_addr(Csr::Hgeip) && !is_write) ||
-            address == csr_addr(Csr::Henvcfg) || address == csr_addr(Csr::Hvien) ||
-            address == csr_addr(Csr::Htval) || address == csr_addr(Csr::Hip) ||
-            address == csr_addr(Csr::Hvip) || address == csr_addr(Csr::Htinst) ||
-            address == csr_addr(Csr::Hgatp) || (address >= 0x60CU && address <= 0x60FU);
+            address == csr_addr(Csr::Henvcfg) || address == csr_addr(Csr::Htval) ||
+            address == csr_addr(Csr::Hip) || address == csr_addr(Csr::Hvip) ||
+            address == csr_addr(Csr::Htinst) || address == csr_addr(Csr::Hgatp) ||
+            (address >= 0x60CU && address <= 0x60FU);
         const bool virtualization_fault =
             state.virt &&
             ((state.priv == kPrivUser && state.supervisor_mode_supported &&
