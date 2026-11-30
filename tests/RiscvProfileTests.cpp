@@ -1717,6 +1717,25 @@ void test_sha_hypervisor_virtual_load_store() {
 void test_sha_guest_exception_routing() {
     const auto h_bit = simrv::isa::misa_extension_bit(simrv::isa::IsaExtension::H);
     {
+        simrv::core::ArchState state{};
+        state.misa |= h_bit;
+        state.virt = true;
+        state.priv = simrv::xlen::PrivilegeLevel::User;
+        state.supervisor_mode_supported = true;
+        state.enabled_extensions.set(simrv::isa::MultiLetterExtension::Ssaia);
+        TEST_ASSERT(simrv::core::TrapController::check_csr_access(
+                        state, simrv::xlen::CsrNumber{0x5A8}, false) ==
+                    simrv::isa::ExceptionCode::IllegalInstruction);
+        TEST_ASSERT(simrv::core::TrapController::check_csr_access(
+                        state, simrv::xlen::CsrNumber{0xDB0}, false) ==
+                    simrv::isa::ExceptionCode::IllegalInstruction);
+
+        state.priv = simrv::xlen::PrivilegeLevel::Supervisor;
+        TEST_ASSERT(simrv::core::TrapController::check_csr_access(
+                        state, simrv::xlen::CsrNumber{0x5A8}, false) ==
+                    simrv::isa::ExceptionCode::VirtualInstruction);
+    }
+    {
         auto cpu_ptr = std::make_unique<simrv::core::CPU>();
         auto& cpu = *cpu_ptr;
         auto& state = cpu.state();
@@ -5247,7 +5266,7 @@ int main() {
             cpu.state().virt = true;
             TEST_ASSERT(TrapController::check_csr_access(cpu.state(),
                                                          CsrNumber{csr_addr(Csr::Hvien)}, false) ==
-                        ExceptionCode::VirtualInstruction);
+                        ExceptionCode::IllegalInstruction);
         }
     }
 
