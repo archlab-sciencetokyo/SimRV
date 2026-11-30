@@ -338,7 +338,7 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
     out << "      \"cv_percent\": " << report.ipc_stats.cv_percent << "\n";
     out << "    },\n";
     out << "    \"cache\": {\n";
-    out << "      \"sample\": \"first_measured_run\",\n";
+    out << "      \"sample\": \"first_measured_run_aggregate\",\n";
     out << "      \"available\": "
         << (report.execution_mode == "cycle-accurate" ? "true" : "false") << ",\n";
     const auto icache_metrics = calculate_cache_metrics(report.icache_stats);

@@ -587,9 +587,13 @@ The `simrv-benchmark` suite measures simulation throughput (KIPS/MIPS), memory f
 # Run standard real-world benchmarks
 simrv-benchmark --suite realworld
 
-# Compare performance against Spike and export JSON metrics
+# Compare performance against Spike and export JSON metrics, including L1 cache statistics
 simrv-benchmark --suite realworld --spike "$(which spike)" --json results.json
 ```
+
+The JSON report's `simrv.cache.available` field is `true` for cycle-accurate runs and `false`
+otherwise. Cache metric fields remain numeric in either case; interpret them only when `available`
+is `true`.
 
 ---
 
