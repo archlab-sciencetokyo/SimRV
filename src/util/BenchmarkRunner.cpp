@@ -280,8 +280,17 @@ void print_table(const BenchmarkReport& report) {
                      format_with_commas(metrics.accesses), metrics.miss_rate_pct,
                      format_with_commas(stats.replacements));
     };
-    print_cache_stats("I-Cache", report.icache_stats);
-    print_cache_stats("D-Cache", report.dcache_stats);
+    if (report.execution_mode == "cycle-accurate") {
+        print_cache_stats("I-Cache", report.icache_stats);
+        print_cache_stats("D-Cache", report.dcache_stats);
+    } else {
+        const auto print_cache_unavailable = [](std::string_view name) {
+            std::println("  {:<10}  {:>8}  {:>10}  {:>12}  {:>11}  {:>14}", name, "n/a", "n/a",
+                         "n/a", "n/a", "n/a");
+        };
+        print_cache_unavailable("I-Cache");
+        print_cache_unavailable("D-Cache");
+    }
     std::println(
         "{}",
         cyan("================================================================================"));
@@ -330,6 +339,8 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
     out << "    },\n";
     out << "    \"cache\": {\n";
     out << "      \"sample\": \"first_measured_run\",\n";
+    out << "      \"available\": "
+        << (report.execution_mode == "cycle-accurate" ? "true" : "false") << ",\n";
     const auto icache_metrics = calculate_cache_metrics(report.icache_stats);
     const auto dcache_metrics = calculate_cache_metrics(report.dcache_stats);
     out << "      \"icache\": {\n";
