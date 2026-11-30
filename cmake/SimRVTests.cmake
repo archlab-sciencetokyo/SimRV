@@ -660,6 +660,18 @@ if(BUILD_TESTING)
   add_test(NAME microbenchmarks COMMAND simrv-microbenchmarks)
   set_tests_properties(microbenchmarks PROPERTIES LABELS "benchmark;perf" TIMEOUT 120)
 
+  simrv_add_runtime_test(
+    simrv-benchmark-tests
+    tests/BenchmarkTests.cpp
+    benchmark-json
+    "gate;regress;benchmark"
+  )
+  target_link_libraries(simrv-benchmark-tests PRIVATE simrv-tooling)
+  target_compile_definitions(
+    simrv-benchmark-tests
+    PRIVATE TEST_BENCHMARK_ELF_PATH="${PROJECT_SOURCE_DIR}/examples/hello/build-rv${SIMRV_XLEN}/hello.elf"
+  )
+
   set(_consumer_cxx_flags "${CMAKE_CXX_FLAGS}")
   set(_consumer_exe_linker_flags "${CMAKE_EXE_LINKER_FLAGS}")
   if(_simrv_sanitizer_flags)
