@@ -32,6 +32,7 @@ jobs:
             cpp:
               - '**'
               - '!docs/**'
+              - '!**/*.md'
               - '!zensical.yml'
               - '!.github/requirements-docs.txt'
               - '!cmake/SimRVPackaging.cmake'
