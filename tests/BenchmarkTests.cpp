@@ -1,15 +1,39 @@
 #include <array>
-#include <boost/json/src.hpp>
+#include <charconv>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 #include "TestHelper.hpp"
 #include "simrv/util/BenchmarkRunner.hpp"
 
 namespace {
+
+auto has_numeric_member(std::string_view json, std::size_t object_start, std::size_t object_end,
+                        std::string_view name) -> bool {
+    if (object_start == std::string_view::npos || object_start >= object_end ||
+        object_end > json.size()) {
+        return false;
+    }
+
+    const std::string key = "\"" + std::string{name} + "\":";
+    const auto member = json.find(key, object_start);
+    if (member == std::string_view::npos || member >= object_end) return false;
+
+    const auto value_start = json.find_first_not_of(" \t", member + key.size());
+    if (value_start == std::string_view::npos || value_start >= object_end) return false;
+    const auto value_end = json.find_first_of(",\n}", value_start);
+    if (value_end == std::string_view::npos || value_end > object_end) return false;
+
+    double value = 0.0;
+    const auto [parsed_end, error] =
+        std::from_chars(json.data() + value_start, json.data() + value_end, value);
+    return error == std::errc{} && parsed_end == json.data() + value_end;
+}
 
 void check_cache_json(bool cycle_accurate, const std::filesystem::path& elf,
                       const std::filesystem::path& output) {
@@ -34,25 +58,37 @@ void check_cache_json(bool cycle_accurate, const std::filesystem::path& elf,
     TEST_CHECK(input.good());
     const std::string json{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
 
-    // Parse the serialized report to check both its structure and metric types.
-    const auto parsed = boost::json::parse(json);
-    TEST_CHECK(parsed.is_object());
-    const auto& root = parsed.as_object();
-    TEST_CHECK(root.contains("simrv"));
-    const auto& simrv = root.at("simrv").as_object();
-    TEST_CHECK(simrv.contains("cache"));
-    const auto& cache = simrv.at("cache").as_object();
+    const auto simrv_pos = json.find("\"simrv\": {");
+    const auto cache_pos = json.find("\"cache\": {");
+    const auto icache_pos = json.find("\"l1-icache\": {");
+    const auto dcache_pos = json.find("\"l1-dcache\": {");
+    TEST_CHECK(simrv_pos != std::string::npos);
+    TEST_CHECK(cache_pos != std::string::npos && cache_pos > simrv_pos);
+    TEST_CHECK(icache_pos != std::string::npos && icache_pos > cache_pos);
+    TEST_CHECK(dcache_pos != std::string::npos && dcache_pos > icache_pos);
 
     // Check cache metric availability.
-    TEST_CHECK(cache.at("available").is_bool());
-    TEST_CHECK(cache.at("available").as_bool() == cycle_accurate);
+    const std::string_view json_view{json};
+    const auto cache_header_end =
+        cache_pos != std::string::npos && icache_pos != std::string::npos
+            ? icache_pos
+            : std::string::npos;
+    const auto cache_header = cache_header_end > cache_pos
+                                  ? json_view.substr(cache_pos, cache_header_end - cache_pos)
+                                  : std::string_view{};
+    const auto expected_available =
+        cycle_accurate ? "\"available\": true," : "\"available\": false,";
+    const auto unexpected_available =
+        cycle_accurate ? "\"available\": false," : "\"available\": true,";
+    TEST_CHECK(cache_header.find(expected_available) != std::string_view::npos);
+    TEST_CHECK(cache_header.find(unexpected_available) == std::string_view::npos);
 
     constexpr std::array<std::string_view, 5> kCacheMetrics = {"hits", "misses", "accesses",
                                                                "miss_rate_pct", "replacements"};
-    for (const auto name : {"l1-icache", "l1-dcache"}) {
-        const auto& stats = cache.at(name).as_object();
+    for (const auto& [start, end] : {std::pair{icache_pos, dcache_pos},
+                                     std::pair{dcache_pos, json.size()}}) {
         for (const auto metric : kCacheMetrics) {
-            TEST_CHECK(stats.at(metric).is_number());
+            TEST_CHECK(has_numeric_member(json_view, start, end, metric));
         }
     }
 }
