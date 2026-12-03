@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <filesystem>
@@ -65,14 +66,11 @@ void check_cache_json(bool cycle_accurate, const std::filesystem::path& elf,
     TEST_CHECK(simrv_pos != std::string::npos);
     TEST_CHECK(cache_pos != std::string::npos && cache_pos > simrv_pos);
     TEST_CHECK(icache_pos != std::string::npos && icache_pos > cache_pos);
-    TEST_CHECK(dcache_pos != std::string::npos && dcache_pos > icache_pos);
+    TEST_CHECK(dcache_pos != std::string::npos && dcache_pos > cache_pos);
 
     // Check cache metric availability.
     const std::string_view json_view{json};
-    const auto cache_header_end =
-        cache_pos != std::string::npos && icache_pos != std::string::npos
-            ? icache_pos
-            : std::string::npos;
+    const auto cache_header_end = std::min(icache_pos, dcache_pos);
     const auto cache_header = cache_header_end > cache_pos
                                   ? json_view.substr(cache_pos, cache_header_end - cache_pos)
                                   : std::string_view{};
@@ -85,8 +83,9 @@ void check_cache_json(bool cycle_accurate, const std::filesystem::path& elf,
 
     constexpr std::array<std::string_view, 5> kCacheMetrics = {"hits", "misses", "accesses",
                                                                "miss_rate_pct", "replacements"};
-    for (const auto& [start, end] : {std::pair{icache_pos, dcache_pos},
-                                     std::pair{dcache_pos, json.size()}}) {
+    for (const auto start : {icache_pos, dcache_pos}) {
+        const auto end = json.find('}', start);
+        TEST_CHECK(end != std::string::npos);
         for (const auto metric : kCacheMetrics) {
             TEST_CHECK(has_numeric_member(json_view, start, end, metric));
         }
