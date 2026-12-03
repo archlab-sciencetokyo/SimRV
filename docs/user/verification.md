@@ -7,8 +7,8 @@ separately and keep generated files in a work directory outside the source tree.
 ## ACT4
 
 The ACT4 runner consumes generated ELF files; it does not generate them. Follow the
-[ACT4 setup and generation notes](../../tests/act4/README.md) to select an upstream revision,
-install its prerequisites, and build the RVA23S64 corpus. Then run:
+[ACT4 setup and generation notes](https://github.com/archlab-sciencetokyo/SimRV/blob/dev/tests/act4/README.md)
+to select an upstream revision, install its prerequisites, and build the RVA23S64 corpus. Then run:
 
 ```sh
 simrv-act4-tests --simrv /path/to/simrv \

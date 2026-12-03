@@ -392,14 +392,14 @@ jobs:
           grep -q '/usr/bin/simrv$' packages/runtime-rpm-contents.txt
           grep -q '/usr/bin/simrv-rtl-parity$' packages/tools-rpm-contents.txt
           grep -q '/usr/bin/simrv-config-wizard$' packages/tools-rpm-contents.txt
-          grep -q '/usr/bin/simrv-parity$' packages/tools-rpm-contents.txt
+          grep -Eq '/usr/bin/simrv-parity( -> .*)?$' packages/tools-rpm-contents.txt
           grep -q '/usr/bin/simrv-act4-tests$' packages/tests-rpm-contents.txt
           grep -q '/usr/bin/simrv-vector-tests$' packages/tests-rpm-contents.txt
-          grep -q '/usr/bin/simrv-act$' packages/tests-rpm-contents.txt
-          grep -q '/usr/bin/simrv-vector$' packages/tests-rpm-contents.txt
+          grep -Eq '/usr/bin/simrv-act( -> .*)?$' packages/tests-rpm-contents.txt
+          grep -Eq '/usr/bin/simrv-vector( -> .*)?$' packages/tests-rpm-contents.txt
           grep -q '/usr/bin/simrv-linux-builder$' packages/tools-rpm-contents.txt
           grep -q '/usr/bin/simrv-buildroot-post-build$' packages/tools-rpm-contents.txt
-          grep -q '/usr/bin/simrv-linux-builder-post-build$' packages/tools-rpm-contents.txt
+          grep -Eq '/usr/bin/simrv-linux-builder-post-build( -> .*)?$' packages/tools-rpm-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/scripts/linux-versions.conf$' packages/tools-rpm-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/scripts/templates/virt-rv64.dts$' packages/tools-rpm-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/configs/buildroot/simrv-buildroot/rv64_defconfig$' packages/tools-rpm-contents.txt
@@ -726,14 +726,14 @@ jobs:
           grep -q '/usr/bin/simrv$' packages/runtime-deb-contents.txt
           grep -q '/usr/bin/simrv-rtl-parity$' packages/tools-deb-contents.txt
           grep -q '/usr/bin/simrv-config-wizard$' packages/tools-deb-contents.txt
-          grep -q '/usr/bin/simrv-parity$' packages/tools-deb-contents.txt
+          grep -Eq '/usr/bin/simrv-parity( -> .*)?$' packages/tools-deb-contents.txt
           grep -q '/usr/bin/simrv-act4-tests$' packages/tests-deb-contents.txt
           grep -q '/usr/bin/simrv-vector-tests$' packages/tests-deb-contents.txt
-          grep -q '/usr/bin/simrv-act$' packages/tests-deb-contents.txt
-          grep -q '/usr/bin/simrv-vector$' packages/tests-deb-contents.txt
+          grep -Eq '/usr/bin/simrv-act( -> .*)?$' packages/tests-deb-contents.txt
+          grep -Eq '/usr/bin/simrv-vector( -> .*)?$' packages/tests-deb-contents.txt
           grep -q '/usr/bin/simrv-linux-builder$' packages/tools-deb-contents.txt
           grep -q '/usr/bin/simrv-buildroot-post-build$' packages/tools-deb-contents.txt
-          grep -q '/usr/bin/simrv-linux-builder-post-build$' packages/tools-deb-contents.txt
+          grep -Eq '/usr/bin/simrv-linux-builder-post-build( -> .*)?$' packages/tools-deb-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/scripts/linux-versions.conf$' packages/tools-deb-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/scripts/templates/virt-rv64.dts$' packages/tools-deb-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/configs/buildroot/simrv-buildroot/rv64_defconfig$' packages/tools-deb-contents.txt
