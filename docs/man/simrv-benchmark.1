@@ -16,11 +16,17 @@ exports measurements as JSON. Comparison mode computes speedup from two saved
 benchmark results using the median MIPS values. Reports include per-run samples,
 summary statistics, timing scope, workload hash, run contract, host fingerprint,
 a UTC timestamp, and SimRV build metadata. Spike comparisons require \fB--isa\fR
-so both simulators use the same ISA. Both tools run as child processes and the
-measured timing includes process launch and guest execution. Each paired run
-checks that SimRV and Spike execute the same number of instructions.
-Vector comparisons require a Spike build that supports \fB--varch\fR and reports
-its default VLEN; otherwise vector comparisons are rejected before measurement.
+so both simulators use the same ISA. In comparison mode both tools run as child
+processes; timing starts before process creation and ends at process exit, so it
+includes simulator startup, initialization, ELF loading, guest execution, and
+shutdown. Without an explicit instruction limit, SimRV first measures the
+workload's completion count, then both simulators run with that same fixed
+instruction limit. SimRV's reported retired count is checked against the limit;
+Spike's reported count is checked when its build exposes minstret.
+Standalone SimRV timing remains in-process and excludes initialization and ELF
+loading.
+Set \fB--vlen\fR to use the same vector length in both simulators; this requires
+a Spike build that accepts \fB--varch\fR.
 Samples shorter than 100 ms are sensitive to startup and host scheduling costs.
 Increase the instruction limit or choose a longer workload to estimate sustained
 throughput; more repetitions expose variability but do not remove startup cost.

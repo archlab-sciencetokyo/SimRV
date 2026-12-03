@@ -12,6 +12,7 @@
 #include "TestHelper.hpp"
 #include "simrv/core/BuildInfo.hpp"
 #include "simrv/util/BenchmarkRunner.hpp"
+#include "simrv/util/Json.hpp"
 
 namespace {
 
@@ -132,6 +133,42 @@ void check_cache_json(bool cycle_accurate, const std::filesystem::path& elf,
     }
 }
 
+void check_process_comparison(const std::filesystem::path& elf,
+                              const std::filesystem::path& output) {
+    simrv::util::BenchmarkOptions options;
+    options.fn_benchmark_elf = elf.string();
+    options.benchmark_runs = 1;
+    options.benchmark_warmups = 0;
+    options.benchmark_json_out = output.string();
+    options.benchmark_spike_bin = "/usr/bin/true";
+    options.benchmark_simrv_bin = TEST_SIMRV_EXECUTABLE;
+    options.benchmark_isa_str = SIMRV_XLEN == 64 ? "rv64imac" : "rv32imac";
+    options.isa_spec = simrv::isa::parse_isa_spec(options.benchmark_isa_str).value();
+    options.misa_xlen = SIMRV_XLEN;
+    options.misa_override = true;
+    options.execution_mode = simrv::util::RequestedExecutionMode::CycleAccurate;
+
+    TEST_CHECK_EQ(simrv::util::run_benchmark(options), 0);
+
+    std::ifstream input(output);
+    TEST_CHECK(input.good());
+    const auto document = simrv::util::Json::parse(input);
+    TEST_CHECK_EQ(document.value("timing_scope", std::string{}),
+                  "simulator process launch through exit; includes initialization, ELF loading, "
+                  "guest execution and shutdown");
+    TEST_CHECK(document.contains("spike"));
+    TEST_CHECK_EQ(document["spike"].value("timing_scope", std::string{}),
+                  document.value("timing_scope", std::string{}));
+    TEST_CHECK(document["contract"]["instruction_limit"].get<uint64_t>() > 0);
+    TEST_CHECK_EQ(document["simrv"]["iterations"][0].value("retired_instructions", 0ULL),
+                  document["spike"]["iterations"][0].value("retired_instructions", 0ULL));
+    TEST_CHECK_EQ(document["comparison"].value("shared_instruction_limit", 0ULL),
+                  document["contract"]["instruction_limit"].get<uint64_t>());
+    TEST_CHECK(!document["comparison"].value("spike_instruction_count_reported", true));
+    TEST_CHECK(document["simrv"]["cache"]["available"].get<bool>());
+    TEST_CHECK(document["simrv"]["cache"]["l1-icache"].contains("replacements"));
+}
+
 }  // namespace
 
 int main() {
@@ -141,4 +178,5 @@ int main() {
     TEST_CHECK(std::filesystem::is_regular_file(elf));
     check_cache_json(false, elf, temp_dir / "fast.json");
     check_cache_json(true, elf, temp_dir / "cycle-accurate.json");
+    check_process_comparison(elf, temp_dir / "process-comparison.json");
 }

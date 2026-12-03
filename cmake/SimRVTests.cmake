@@ -670,7 +670,9 @@ if(BUILD_TESTING)
   target_compile_definitions(
     simrv-benchmark-tests
     PRIVATE TEST_BENCHMARK_ELF_PATH="${PROJECT_SOURCE_DIR}/examples/hello/build-rv${SIMRV_XLEN}/hello.elf"
+            TEST_SIMRV_EXECUTABLE="$<TARGET_FILE:SimRV>"
   )
+  add_dependencies(simrv-benchmark-tests SimRV)
 
   set(_consumer_cxx_flags "${CMAKE_CXX_FLAGS}")
   set(_consumer_exe_linker_flags "${CMAKE_EXE_LINKER_FLAGS}")

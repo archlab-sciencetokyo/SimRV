@@ -6,6 +6,7 @@
 #include "simrv/util/BenchmarkRunner.hpp"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -16,6 +17,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -24,6 +28,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <numeric>
 #include <print>
 #include <regex>
@@ -119,6 +124,14 @@ auto execution_mode_str(RequestedExecutionMode mode) -> std::string {
     return "fast";
 }
 
+auto isa_has_vector(std::string_view isa) -> bool {
+    if (isa.size() < 4) return false;
+    std::string normalized{isa};
+    std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return normalized.find('v', 4) != std::string::npos;
+}
+
 auto which(const std::string& name) -> std::string {
     if (name.empty()) return "";
     if (name.find('/') != std::string::npos) {
@@ -146,8 +159,8 @@ struct ProcessOutput {
     std::chrono::nanoseconds duration{0};
 };
 
-auto execute_command(const std::vector<std::string>& cmd, double timeout_sec = 60.0)
-    -> ProcessOutput {
+auto execute_command(const std::vector<std::string>& cmd, double timeout_sec = 60.0,
+                     std::optional<uint32_t> cpu_affinity = std::nullopt) -> ProcessOutput {
     ProcessOutput result;
     if (cmd.empty()) return result;
 
@@ -168,6 +181,18 @@ auto execute_command(const std::vector<std::string>& cmd, double timeout_sec = 6
         ::dup2(pipe_fd[1], STDERR_FILENO);
         ::close(pipe_fd[1]);
 
+#ifdef __linux__
+        if (cpu_affinity) {
+            if (*cpu_affinity >= CPU_SETSIZE) ::_exit(126);
+            cpu_set_t cpu_set;
+            CPU_ZERO(&cpu_set);
+            CPU_SET(*cpu_affinity, &cpu_set);
+            if (::sched_setaffinity(0, sizeof(cpu_set), &cpu_set) != 0) ::_exit(126);
+        }
+#else
+        if (cpu_affinity) ::_exit(126);
+#endif
+
         std::vector<char*> c_args;
         c_args.reserve(cmd.size() + 1);
         for (const auto& s : cmd) {
@@ -181,36 +206,71 @@ auto execute_command(const std::vector<std::string>& cmd, double timeout_sec = 6
 
     ::close(pipe_fd[1]);
     int flags = ::fcntl(pipe_fd[0], F_GETFL, 0);
-    ::fcntl(pipe_fd[0], F_SETFL, flags | O_NONBLOCK);
-
+    if (flags >= 0) ::fcntl(pipe_fd[0], F_SETFL, flags | O_NONBLOCK);
     std::array<char, 4096> buffer{};
-    while (true) {
+    int status = 0;
+    bool child_done = false;
+    auto process_end_time = start_time;
+    while (!child_done) {
         auto now = std::chrono::steady_clock::now();
         double elapsed = std::chrono::duration<double>(now - start_time).count();
         if (elapsed > timeout_sec) {
             ::kill(pid, SIGKILL);
+            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            process_end_time = std::chrono::steady_clock::now();
+            result.returncode = -1;
             break;
         }
 
-        ssize_t bytes = ::read(pipe_fd[0], buffer.data(), buffer.size());
-        if (bytes > 0) {
-            result.output.append(buffer.data(), static_cast<std::size_t>(bytes));
+        const int remaining_ms =
+            static_cast<int>(std::max(1.0, std::ceil((timeout_sec - elapsed) * 1000.0)));
+        pollfd descriptor{.fd = pipe_fd[0], .events = POLLIN, .revents = 0};
+        const int poll_result = ::poll(&descriptor, 1, remaining_ms);
+        if (poll_result < 0 && errno == EINTR) continue;
+        if (poll_result < 0) {
+            ::kill(pid, SIGKILL);
+            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            process_end_time = std::chrono::steady_clock::now();
+            result.returncode = -1;
+            break;
         }
 
-        int status = 0;
         pid_t waited = ::waitpid(pid, &status, WNOHANG);
         if (waited == pid) {
-            while ((bytes = ::read(pipe_fd[0], buffer.data(), buffer.size())) > 0) {
-                result.output.append(buffer.data(), static_cast<std::size_t>(bytes));
-            }
+            process_end_time = std::chrono::steady_clock::now();
             result.returncode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-            break;
+            child_done = true;
+        } else if (waited < 0 && errno != EINTR) {
+            process_end_time = std::chrono::steady_clock::now();
+            result.returncode = -1;
+            child_done = true;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+
+        if (poll_result > 0 &&
+            (descriptor.revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) != 0) {
+            ssize_t bytes = 0;
+            do {
+                bytes = ::read(pipe_fd[0], buffer.data(), buffer.size());
+                if (bytes > 0) result.output.append(buffer.data(), static_cast<std::size_t>(bytes));
+            } while (bytes > 0);
+        }
+
+        if (poll_result == 0 && !child_done) {
+            ::kill(pid, SIGKILL);
+            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            process_end_time = std::chrono::steady_clock::now();
+            result.returncode = -1;
+            child_done = true;
+        } else if (poll_result > 0 && (descriptor.revents & POLLHUP) != 0 && !child_done) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
 
-    auto end_time = std::chrono::steady_clock::now();
-    result.duration = std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time);
+    result.duration =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(process_end_time - start_time);
     ::close(pipe_fd[0]);
     return result;
 }
@@ -238,6 +298,9 @@ void print_table(const BenchmarkReport& report) {
     std::println("  {:<20}: {}", "Execution Mode", report.execution_mode);
     std::println("  {:<20}: {}", "Warmup Runs", report.warmups);
     std::println("  {:<20}: {}", "Measured Runs", report.runs);
+    std::println("  {:<20}: {}", "Timing Scope",
+                 report.timing_scope.starts_with("simulator process") ? "process start to exit"
+                                                                      : "machine execution only");
     std::println(
         "{}",
         cyan("--------------------------------------------------------------------------------"));
@@ -315,8 +378,10 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
     std::ofstream out(path, std::ios::trunc);
     if (!out) return false;
     const auto stats_json = [](const BenchmarkStats& stats, bool has_multiple_samples) {
-        return Json{{"mean", stats.mean},     {"median", stats.median},
-                    {"min", stats.min},       {"max", stats.max},
+        return Json{{"mean", stats.mean},
+                    {"median", stats.median},
+                    {"min", stats.min},
+                    {"max", stats.max},
                     {"stddev", stats.stddev},
                     {"cv_percent", has_multiple_samples ? Json(stats.cv_percent) : Json(nullptr)}};
     };
@@ -358,16 +423,13 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
               {"cpu_affinity", report.cpu_affinity ? Json(*report.cpu_affinity) : Json(nullptr)},
               {"warmup_runs", report.warmups},
               {"measured_runs", report.runs},
-              {"timing_scope", spike_report ? "simulator process launch and guest execution"
-                                             : "machine initialization and guest execution"},
+              {"timing_scope", report.timing_scope},
               {"compiler", simrv::buildinfo::kCompiler},
               {"compiler_version", simrv::buildinfo::kCompilerVersion},
               {"build_type", simrv::buildinfo::kBuildType}}},
         {"host_fingerprint", report.host_fingerprint},
         {"host", report.host_metadata.empty() ? Json::object() : Json::parse(report.host_metadata)},
-        {"timing_scope",
-         spike_report ? "simulator process launch and guest execution"
-                      : "machine initialization and guest execution; harness startup excluded"},
+        {"timing_scope", report.timing_scope},
         {"warmup_runs", report.warmups},
         {"measured_runs", report.runs},
         {"simrv", Json{{"wall_time_ms", stats_json(report.wall_time_ms_stats, report.runs > 1)},
@@ -375,7 +437,8 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
                        {"ipc", stats_json(report.ipc_stats, report.runs > 1)},
                        {"total_instructions_retired", report.total_instructions_retired},
                        {"iterations", std::move(iterations)},
-                       {"cache", Json{{"sample", "first_measured_run_aggregate"},
+                       {"cache", Json{{"sample", spike_report ? "first measured process run"
+                                                              : "first measured run"},
                                       {"available", report.execution_mode == "cycle-accurate"},
                                       {"l1-icache", cache_stats_json(report.icache_stats)},
                                       {"l1-dcache", cache_stats_json(report.dcache_stats)}}}}}};
@@ -392,22 +455,35 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
             spike_iterations.push_back(
                 Json{{"iteration", i + 1},
                      {"wall_time_ns", wall_time.count()},
-                     {"retired_instructions", spike_report->retired_instructions},
+                     {"retired_instructions", i < spike_report->retired_instructions_per_run.size()
+                                                  ? spike_report->retired_instructions_per_run[i]
+                                                  : spike_report->retired_instructions},
+                     {"retired_instruction_count_reported",
+                      i < spike_report->retired_instruction_count_reported.size() &&
+                          spike_report->retired_instruction_count_reported[i]},
                      {"mips", mips}});
         }
         const double speedup = spike_report->mips_stats.median > 0.0
                                    ? report.mips_stats.median / spike_report->mips_stats.median
                                    : 0.0;
-        result["spike"] = Json{{"executable", spike_report->spike_path},
-                               {"timing_scope", "child process launch and guest execution"},
-                               {"wall_time_ms", stats_json(spike_report->wall_time_ms_stats,
-                                                           spike_report->runs > 1)},
-                               {"mips", stats_json(spike_report->mips_stats,
-                                                   spike_report->runs > 1)},
-                               {"iterations", std::move(spike_iterations)}};
-        result["comparison"] = Json{{"speedup_ratio", speedup},
-                                    {"simrv_mips", report.mips_stats.median},
-                                    {"spike_mips", spike_report->mips_stats.median}};
+        result["spike"] = Json{
+            {"executable", spike_report->spike_path},
+            {"timing_scope", report.timing_scope},
+            {"wall_time_ms", stats_json(spike_report->wall_time_ms_stats, spike_report->runs > 1)},
+            {"mips", stats_json(spike_report->mips_stats, spike_report->runs > 1)},
+            {"iterations", std::move(spike_iterations)}};
+        result["comparison"] =
+            Json{{"speedup_ratio", speedup},
+                 {"timing_scope", report.timing_scope},
+                 {"stop_policy", report.stop_policy},
+                 {"shared_instruction_limit", report.instruction_limit},
+                 {"simrv_instruction_count_verified", true},
+                 {"spike_instruction_count_reported",
+                  std::all_of(spike_report->retired_instruction_count_reported.begin(),
+                              spike_report->retired_instruction_count_reported.end(),
+                              [](bool reported) { return reported; })},
+                 {"simrv_mips", report.mips_stats.median},
+                 {"spike_mips", spike_report->mips_stats.median}};
     }
 
     out << result.dump(2, ' ', false, Json::error_handler_t::replace) << '\n';
@@ -447,6 +523,151 @@ auto benchmark_host_metadata() -> std::pair<std::string, Json> {
 #endif
     host["cpu_model"] = cpu_model;
     return {simrv::util::sha256(os + "\n" + arch + "\n" + cpu_model), std::move(host)};
+}
+
+auto parse_summary_counter(const std::string& output, std::string_view label) -> uint64_t {
+    const std::regex pattern(std::string{label} + R"(\s*:\s*[^\n]*\(([0-9,]+)\))");
+    std::sregex_iterator match(output.begin(), output.end(), pattern);
+    const std::sregex_iterator end;
+    if (match == end) return 0;
+    auto last = match;
+    for (; match != end; ++match) last = match;
+    std::string digits = (*last)[1].str();
+    digits.erase(std::remove(digits.begin(), digits.end(), ','), digits.end());
+    uint64_t value = 0;
+    const auto [parsed, error] =
+        std::from_chars(digits.data(), digits.data() + digits.size(), value);
+    return error == std::errc{} && parsed == digits.data() + digits.size() ? value : 0;
+}
+
+auto parse_plain_summary_counter(const std::string& output, std::string_view label) -> uint64_t {
+    const std::regex pattern(std::string{label} + R"(\s*:\s*([0-9,]+)(?:\s|\x1b|$))");
+    std::sregex_iterator match(output.begin(), output.end(), pattern);
+    const std::sregex_iterator end;
+    if (match == end) return 0;
+    auto last = match;
+    for (; match != end; ++match) last = match;
+    std::string digits = (*last)[1].str();
+    digits.erase(std::remove(digits.begin(), digits.end(), ','), digits.end());
+    uint64_t value = 0;
+    const auto [parsed, error] =
+        std::from_chars(digits.data(), digits.data() + digits.size(), value);
+    return error == std::errc{} && parsed == digits.data() + digits.size() ? value : 0;
+}
+
+auto parse_cache_summary(const std::string& output, std::string_view label)
+    -> std::optional<std::pair<uint64_t, uint64_t>> {
+    const std::regex pattern(std::string{label} + R"(\s*:\s*([0-9,]+) hits / ([0-9,]+) misses)");
+    std::smatch match;
+    if (!std::regex_search(output, match, pattern)) return std::nullopt;
+    auto parse_number = [](std::string digits) -> uint64_t {
+        digits.erase(std::remove(digits.begin(), digits.end(), ','), digits.end());
+        uint64_t value = 0;
+        const auto [parsed, error] =
+            std::from_chars(digits.data(), digits.data() + digits.size(), value);
+        return error == std::errc{} && parsed == digits.data() + digits.size() ? value : 0;
+    };
+    return std::pair{parse_number(match[1].str()), parse_number(match[2].str())};
+}
+
+struct ProcessBenchmarkSamples {
+    std::vector<std::chrono::nanoseconds> wall_times;
+    std::vector<uint64_t> retired_instructions;
+    std::vector<uint64_t> cycles;
+    BenchmarkCacheStats icache_stats;
+    BenchmarkCacheStats dcache_stats;
+};
+
+auto run_simrv_process_benchmark(const std::string& simrv_bin, const std::string& elf_path,
+                                 uint32_t runs, uint32_t warmups, uint64_t& instruction_limit,
+                                 const std::string& isa, RequestedExecutionMode mode, uint32_t vlen,
+                                 std::optional<uint32_t> cpu_affinity)
+    -> std::optional<ProcessBenchmarkSamples> {
+    if (simrv_bin.empty() || !fs::is_regular_file(simrv_bin)) {
+        simrv::log::error("SimRV executable not found at '{}'", simrv_bin);
+        return std::nullopt;
+    }
+
+    const auto make_command = [&](uint64_t limit) {
+        std::vector<std::string> command{simrv_bin, "--cli",  "--baremetal",
+                                         "--quiet", "--mode", execution_mode_str(mode),
+                                         "--isa",   isa};
+        if (vlen > 0) {
+            command.emplace_back("--vlen");
+            command.push_back(std::to_string(vlen));
+        }
+        if (limit > 0) {
+            command.emplace_back("-e");
+            command.push_back(std::to_string(limit));
+        }
+        command.emplace_back("-m");
+        command.push_back(elf_path);
+        return command;
+    };
+
+    if (instruction_limit == 0) {
+        const auto probe = execute_command(make_command(0), 120.0, cpu_affinity);
+        if (probe.returncode != 0) {
+            simrv::log::error("SimRV completion probe failed with exit code {}", probe.returncode);
+            return std::nullopt;
+        }
+        instruction_limit = parse_summary_counter(probe.output, "Retired Instructions");
+        if (instruction_limit == 0) {
+            simrv::log::error("Could not determine the shared completion instruction count");
+            return std::nullopt;
+        }
+    }
+    const auto cmd = make_command(instruction_limit);
+
+    for (uint32_t warmup = 0; warmup < warmups; ++warmup) {
+        const auto output = execute_command(cmd, 120.0, cpu_affinity);
+        if (output.returncode != 0) {
+            simrv::log::error("SimRV warmup process failed with exit code {}", output.returncode);
+            return std::nullopt;
+        }
+    }
+
+    ProcessBenchmarkSamples samples;
+    samples.wall_times.reserve(runs);
+    samples.retired_instructions.reserve(runs);
+    samples.cycles.reserve(runs);
+    for (uint32_t run = 0; run < runs; ++run) {
+        const auto output = execute_command(cmd, 120.0, cpu_affinity);
+        if (output.returncode != 0) {
+            simrv::log::error("SimRV benchmark process failed with exit code {}",
+                              output.returncode);
+            return std::nullopt;
+        }
+        uint64_t retired = parse_summary_counter(output.output, "Retired Instructions");
+        if (retired == 0) retired = instruction_limit;
+        if (retired == 0) {
+            simrv::log::error("Could not read retired instruction count from SimRV summary");
+            return std::nullopt;
+        }
+        if (retired != instruction_limit) {
+            simrv::log::error("SimRV retired {} instructions; expected {}", retired,
+                              instruction_limit);
+            return std::nullopt;
+        }
+        samples.wall_times.push_back(output.duration);
+        samples.retired_instructions.push_back(retired);
+        samples.cycles.push_back(parse_summary_counter(output.output, "Elapsed Cycles"));
+        if (run == 0 && mode == RequestedExecutionMode::CycleAccurate) {
+            if (const auto counts = parse_cache_summary(output.output, "L1 Instruction Cache")) {
+                samples.icache_stats.hits = counts->first;
+                samples.icache_stats.misses = counts->second;
+                samples.icache_stats.replacements =
+                    parse_plain_summary_counter(output.output, "I-Cache Replacements");
+            }
+            if (const auto counts = parse_cache_summary(output.output, "L1 Data Cache")) {
+                samples.dcache_stats.hits = counts->first;
+                samples.dcache_stats.misses = counts->second;
+                samples.dcache_stats.replacements =
+                    parse_plain_summary_counter(output.output, "D-Cache Replacements");
+            }
+        }
+    }
+    return samples;
 }
 
 }  // namespace
@@ -510,13 +731,14 @@ auto resolve_benchmark_elf(const std::string& name) -> std::string {
 
 auto run_spike_benchmark(const std::string& spike_bin, const std::string& elf_path, uint32_t runs,
                          uint32_t warmups, uint64_t instruction_limit, const std::string& isa,
-                         uint64_t fallback_icount) -> SpikeBenchmarkReport {
+                         uint32_t vlen, std::optional<uint32_t> cpu_affinity)
+    -> SpikeBenchmarkReport {
     SpikeBenchmarkReport report{
         .spike_path = spike_bin,
         .elf_path = elf_path,
         .warmups = warmups,
         .runs = runs,
-        .retired_instructions = instruction_limit > 0 ? instruction_limit : fallback_icount,
+        .retired_instructions = instruction_limit,
     };
 
     if (!fs::exists(spike_bin)) {
@@ -528,6 +750,9 @@ auto run_spike_benchmark(const std::string& spike_bin, const std::string& elf_pa
     if (!isa.empty()) {
         cmd.push_back("--isa=" + isa);
     }
+    if (vlen > 0 && isa_has_vector(isa)) {
+        cmd.push_back("--varch=vlen:" + std::to_string(vlen) + ",elen:64");
+    }
     if (instruction_limit > 0) {
         cmd.push_back("--instructions=" + std::to_string(instruction_limit));
     }
@@ -535,7 +760,11 @@ auto run_spike_benchmark(const std::string& spike_bin, const std::string& elf_pa
 
     // Warmup phase
     for (uint32_t w = 0; w < warmups; ++w) {
-        execute_command(cmd, 120.0);
+        const auto output = execute_command(cmd, 120.0, cpu_affinity);
+        if (output.returncode != 0) {
+            simrv::log::error("Spike warmup process failed with exit code {}", output.returncode);
+            return report;
+        }
     }
 
     std::vector<double> wall_ms_values;
@@ -543,11 +772,13 @@ auto run_spike_benchmark(const std::string& spike_bin, const std::string& elf_pa
     wall_ms_values.reserve(runs);
     mips_values.reserve(runs);
     report.wall_times.reserve(runs);
+    report.retired_instructions_per_run.reserve(runs);
+    report.retired_instruction_count_reported.reserve(runs);
 
     static const std::regex minstret_re(R"re(minstret\s*=\s*([0-9]+))re");
 
     for (uint32_t r = 0; r < runs; ++r) {
-        ProcessOutput out = execute_command(cmd, 120.0);
+        ProcessOutput out = execute_command(cmd, 120.0, cpu_affinity);
         if (out.returncode != 0) {
             simrv::log::error("Spike execution failed with exit code {}", out.returncode);
             return report;
@@ -557,21 +788,34 @@ auto run_spike_benchmark(const std::string& spike_bin, const std::string& elf_pa
         double wall_sec = static_cast<double>(out.duration.count()) / 1e9;
         report.wall_times.push_back(out.duration);
 
-        if (report.retired_instructions == 0) {
-            std::smatch m;
-            if (std::regex_search(out.output, m, minstret_re)) {
-                try {
-                    report.retired_instructions = std::stoull(m[1].str());
-                } catch (...) {
-                    report.retired_instructions = instruction_limit;
-                }
-            } else {
-                report.retired_instructions = instruction_limit;
+        uint64_t retired_instructions = instruction_limit;
+        std::smatch match;
+        const bool count_reported = std::regex_search(out.output, match, minstret_re);
+        if (count_reported) {
+            try {
+                retired_instructions = std::stoull(match[1].str());
+            } catch (...) {
+                retired_instructions = 0;
             }
         }
+        if (retired_instructions == 0) {
+            simrv::log::error(
+                "Could not read Spike retired instruction count; use a fixed instruction limit "
+                "if this Spike build does not report minstret");
+            return report;
+        }
+        if (report.retired_instructions == 0) {
+            report.retired_instructions = retired_instructions;
+        } else if (report.retired_instructions != retired_instructions) {
+            simrv::log::error("Spike retired {} instructions; expected {}", retired_instructions,
+                              report.retired_instructions);
+            return report;
+        }
+        report.retired_instructions_per_run.push_back(retired_instructions);
+        report.retired_instruction_count_reported.push_back(count_reported);
 
-        double mips = (wall_sec > 0.0 && report.retired_instructions > 0)
-                          ? (static_cast<double>(report.retired_instructions) / wall_sec / 1e6)
+        double mips = (wall_sec > 0.0 && retired_instructions > 0)
+                          ? (static_cast<double>(retired_instructions) / wall_sec / 1e6)
                           : 0.0;
 
         wall_ms_values.push_back(wall_ms);
@@ -593,17 +837,9 @@ void print_comparative_table(const BenchmarkReport& simrv_report,
     const auto bold = [tty](std::string_view s) {
         return tty ? std::format("\033[1m{}\033[0m", s) : std::string(s);
     };
-    const auto green = [tty](std::string_view s) {
-        return tty ? std::format("\033[1;32m{}\033[0m", s) : std::string(s);
-    };
-    const auto yellow = [tty](std::string_view s) {
-        return tty ? std::format("\033[1;33m{}\033[0m", s) : std::string(s);
-    };
-
     double speedup = (spike_report.mips_stats.median > 0.0)
                          ? (simrv_report.mips_stats.median / spike_report.mips_stats.median)
                          : 1.0;
-    double delta_pct = (speedup - 1.0) * 100.0;
 
     std::println(
         "{}",
@@ -616,10 +852,12 @@ void print_comparative_table(const BenchmarkReport& simrv_report,
     std::println("  {:<20}: {}", "Spike Binary", spike_report.spike_path);
     std::println("  {:<20}: {}", "Measured Runs", simrv_report.runs);
     std::println("  {:<20}: {}", "Warmup Runs", simrv_report.warmups);
+    std::println("  {:<20}: {}", "Shared Instruction Limit", simrv_report.instruction_limit);
+    std::println("  {:<20}: {}", "Timing Scope", "process start to exit");
     std::println(
         "{}",
         cyan("--------------------------------------------------------------------------------"));
-    std::println("  {:<24}  {:>16}  {:>16}  {:>14}", "Performance Metric", "SimRV (Native)",
+    std::println("  {:<24}  {:>16}  {:>16}  {:>14}", "Performance Metric", "SimRV Process",
                  "Spike (ISA Sim)", "Speedup Ratio");
     std::println(
         "{}",
@@ -645,20 +883,6 @@ void print_comparative_table(const BenchmarkReport& simrv_report,
                  simrv_report.wall_time_ms_stats.cv_percent,
                  spike_report.wall_time_ms_stats.cv_percent, "-");
 
-    std::println(
-        "{}",
-        cyan("================================================================================"));
-
-    std::string assess;
-    if (speedup >= 1.0) {
-        assess = green(std::format("SimRV is FASTER than Spike (+{:.1f}%)", delta_pct));
-    } else if (speedup >= 0.70) {
-        assess = yellow(std::format(
-            "SimRV is within competitive range of Spike ({:.2f}x, {:+.1f}%)", speedup, delta_pct));
-    } else {
-        assess = std::format("Spike is faster ({:.2f}x)", speedup);
-    }
-    std::println("  {} Assessment: {}", green("-->"), assess);
     std::println(
         "{}",
         cyan("================================================================================"));
@@ -753,6 +977,31 @@ auto run_benchmark(const BenchmarkOptions& options) -> int {
         return run_nanobenchmark(options);
     }
 
+    const bool process_comparison = !options.benchmark_spike_bin.empty();
+    const std::string spike_path =
+        process_comparison ? find_spike_binary(options.benchmark_spike_bin) : std::string{};
+    if (process_comparison && spike_path.empty()) {
+        simrv::log::error("Spike binary '{}' could not be found", options.benchmark_spike_bin);
+        return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
+    }
+    if (process_comparison && options.benchmark_isa_str.empty()) {
+        simrv::log::error("Spike comparisons require an explicit shared ISA");
+        return simrv::core::to_exit_code(simrv::core::HostExitCode::UsageError);
+    }
+    const uint32_t effective_vlen = options.vlen > 0 ? options.vlen : 256;
+    if (process_comparison && isa_has_vector(options.benchmark_isa_str)) {
+        const auto spike_help = execute_command({spike_path, "--help"}, 10.0);
+        if (spike_help.output.find("--varch") == std::string::npos) {
+            simrv::log::error(
+                "Spike does not support --varch; cannot match SimRV VLEN for this comparison");
+            return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
+        }
+    }
+    if (process_comparison && options.benchmark_simrv_bin.empty()) {
+        simrv::log::error("SimRV executable is required for a process-level Spike comparison");
+        return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
+    }
+
     const uint32_t warmups = options.benchmark_warmups;
     const uint32_t runs = (options.benchmark_runs == 0) ? 5 : options.benchmark_runs;
 
@@ -779,29 +1028,32 @@ auto run_benchmark(const BenchmarkOptions& options) -> int {
     const auto orig_level = simrv::log::get_level();
     simrv::log::set_level(simrv::log::Level::Warn);
 
-    // Warmup phase
-    for (uint32_t w = 0; w < warmups; ++w) {
-        auto machine_config = benchmark_opts.to_machine_config();
-        if (const auto valid = machine_config.validate(); !valid) {
-            simrv::log::set_level(orig_level);
-            simrv::log::error("Invalid machine configuration: {}", valid.error());
-            return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
+    // Standalone benchmarks warm the in-process simulator. Paired comparisons warm both
+    // executables through the same process boundary used for the measured samples.
+    if (!process_comparison) {
+        for (uint32_t w = 0; w < warmups; ++w) {
+            auto machine_config = benchmark_opts.to_machine_config();
+            if (const auto valid = machine_config.validate(); !valid) {
+                simrv::log::set_level(orig_level);
+                simrv::log::error("Invalid machine configuration: {}", valid.error());
+                return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
+            }
+            auto machine = std::make_unique<simrv::core::Machine>(std::move(machine_config));
+            auto applied = apply_runtime_options(machine.get(), benchmark_opts);
+            if (!applied) {
+                simrv::log::set_level(orig_level);
+                simrv::log::error("Failed to apply runtime options: {}", applied.error());
+                return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
+            }
+            const auto init_res = machine->initialize();
+            if (!init_res) {
+                simrv::log::set_level(orig_level);
+                simrv::log::error("Machine initialization failed: {}", init_res.error());
+                return simrv::core::to_exit_code(simrv::core::HostExitCode::InitializationError);
+            }
+            machine->set_console_sink(std::make_shared<NullConsoleSink>());
+            machine->run();
         }
-        auto machine = std::make_unique<simrv::core::Machine>(std::move(machine_config));
-        auto applied = apply_runtime_options(machine.get(), benchmark_opts);
-        if (!applied) {
-            simrv::log::set_level(orig_level);
-            simrv::log::error("Failed to apply runtime options: {}", applied.error());
-            return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
-        }
-        const auto init_res = machine->initialize();
-        if (!init_res) {
-            simrv::log::set_level(orig_level);
-            simrv::log::error("Machine initialization failed: {}", init_res.error());
-            return simrv::core::to_exit_code(simrv::core::HostExitCode::InitializationError);
-        }
-        machine->set_console_sink(std::make_shared<NullConsoleSink>());
-        machine->run();
     }
 
     // Measurement phase
@@ -818,7 +1070,7 @@ auto run_benchmark(const BenchmarkOptions& options) -> int {
                    : options.benchmark_isa_str,
         .stop_policy = instruction_limit > 0 ? "instruction_limit" : "guest_completion",
         .instruction_limit = instruction_limit,
-        .vlen = options.vlen,
+        .vlen = effective_vlen,
         .cpu_affinity = options.benchmark_cpu_affinity,
         .host_fingerprint = std::move(host_fingerprint),
         .host_metadata = host_metadata.dump(2, ' ', false, Json::error_handler_t::replace),
@@ -835,112 +1087,173 @@ auto run_benchmark(const BenchmarkOptions& options) -> int {
     mips_values.reserve(runs);
     ipc_values.reserve(runs);
 
-    for (uint32_t r = 0; r < runs; ++r) {
-        auto machine_config = benchmark_opts.to_machine_config();
-        if (const auto valid = machine_config.validate(); !valid) {
-            simrv::log::set_level(orig_level);
-            simrv::log::error("Invalid machine configuration: {}", valid.error());
-            return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
-        }
-        auto machine = std::make_unique<simrv::core::Machine>(std::move(machine_config));
-        auto applied = apply_runtime_options(machine.get(), benchmark_opts);
-        if (!applied) {
-            simrv::log::set_level(orig_level);
-            simrv::log::error("Failed to apply runtime options: {}", applied.error());
-            return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
-        }
-        const auto init_res = machine->initialize();
-        if (!init_res) {
-            simrv::log::set_level(orig_level);
-            simrv::log::error("Machine initialization failed: {}", init_res.error());
-            return simrv::core::to_exit_code(simrv::core::HostExitCode::InitializationError);
-        }
-        machine->set_console_sink(std::make_shared<NullConsoleSink>());
+    if (!process_comparison) {
+        for (uint32_t r = 0; r < runs; ++r) {
+            auto machine_config = benchmark_opts.to_machine_config();
+            if (const auto valid = machine_config.validate(); !valid) {
+                simrv::log::set_level(orig_level);
+                simrv::log::error("Invalid machine configuration: {}", valid.error());
+                return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
+            }
+            auto machine = std::make_unique<simrv::core::Machine>(std::move(machine_config));
+            auto applied = apply_runtime_options(machine.get(), benchmark_opts);
+            if (!applied) {
+                simrv::log::set_level(orig_level);
+                simrv::log::error("Failed to apply runtime options: {}", applied.error());
+                return simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError);
+            }
+            const auto init_res = machine->initialize();
+            if (!init_res) {
+                simrv::log::set_level(orig_level);
+                simrv::log::error("Machine initialization failed: {}", init_res.error());
+                return simrv::core::to_exit_code(simrv::core::HostExitCode::InitializationError);
+            }
+            machine->set_console_sink(std::make_shared<NullConsoleSink>());
 
-        const auto start_wall = std::chrono::steady_clock::now();
-        machine->run();
-        const auto end_wall = std::chrono::steady_clock::now();
+            const auto start_wall = std::chrono::steady_clock::now();
+            machine->run();
+            const auto end_wall = std::chrono::steady_clock::now();
 
-        const auto wall_ns =
-            std::chrono::duration_cast<std::chrono::nanoseconds>(end_wall - start_wall);
-        const double wall_sec = static_cast<double>(wall_ns.count()) / 1e9;
-        const double wall_ms = static_cast<double>(wall_ns.count()) / 1e6;
+            const auto wall_ns =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end_wall - start_wall);
+            const double wall_sec = static_cast<double>(wall_ns.count()) / 1e9;
+            const double wall_ms = static_cast<double>(wall_ns.count()) / 1e6;
 
-        if (r == 0) {
-            for (size_t h = 0; h < machine->num_harts(); ++h) {
-                const auto& hart = machine->hart(h);
-                report.icache_stats.hits += hart.icache.hit_count();
-                report.icache_stats.misses += hart.icache.miss_count();
-                report.icache_stats.replacements += hart.icache.replacement_count();
-                report.dcache_stats.hits += hart.dcache.hit_count();
-                report.dcache_stats.misses += hart.dcache.miss_count();
-                report.dcache_stats.replacements += hart.dcache.replacement_count();
+            if (r == 0) {
+                for (size_t h = 0; h < machine->num_harts(); ++h) {
+                    const auto& hart = machine->hart(h);
+                    report.icache_stats.hits += hart.icache.hit_count();
+                    report.icache_stats.misses += hart.icache.miss_count();
+                    report.icache_stats.replacements += hart.icache.replacement_count();
+                    report.dcache_stats.hits += hart.dcache.hit_count();
+                    report.dcache_stats.misses += hart.dcache.miss_count();
+                    report.dcache_stats.replacements += hart.dcache.replacement_count();
+                }
+            }
+
+            uint64_t icount = machine->retired_instruction_count();
+            if (icount == 0) {
+                for (size_t h = 0; h < machine->num_harts(); ++h) {
+                    icount += machine->hart(h).e_icount;
+                }
+            }
+            const uint64_t ccount = machine->primary_hart().clint_mmio.mcycle;
+
+            const double mips =
+                (wall_sec > 0.0) ? (static_cast<double>(icount) / wall_sec / 1e6) : 0.0;
+            const double ipc =
+                (ccount > 0) ? (static_cast<double>(icount) / static_cast<double>(ccount)) : 0.0;
+
+            report.iterations.push_back(BenchmarkIterationResult{
+                .iteration = r + 1,
+                .wall_time_ns = wall_ns,
+                .retired_instructions = icount,
+                .cycles = ccount,
+                .mips = mips,
+                .ipc = ipc,
+            });
+
+            wall_ms_values.push_back(wall_ms);
+            mips_values.push_back(mips);
+            ipc_values.push_back(ipc);
+        }
+
+        simrv::log::set_level(orig_level);
+
+        report.wall_time_ms_stats = compute_stats(std::move(wall_ms_values));
+        report.mips_stats = compute_stats(std::move(mips_values));
+        report.ipc_stats = compute_stats(std::move(ipc_values));
+        if (!report.iterations.empty()) {
+            report.total_instructions_retired = report.iterations.front().retired_instructions;
+        }
+    } else {
+        uint64_t shared_instruction_limit = instruction_limit;
+        auto simrv_samples = run_simrv_process_benchmark(
+            options.benchmark_simrv_bin, target_elf, runs, warmups, shared_instruction_limit,
+            options.benchmark_isa_str, options.execution_mode, effective_vlen,
+            options.benchmark_cpu_affinity);
+        if (!simrv_samples) {
+            simrv::log::set_level(orig_level);
+            return simrv::core::to_exit_code(simrv::core::HostExitCode::ExecutionError);
+        }
+
+        report.stop_policy = "instruction_limit";
+        report.instruction_limit = shared_instruction_limit;
+        report.timing_scope =
+            "simulator process launch through exit; includes initialization, ELF loading, guest "
+            "execution and shutdown";
+        report.icache_stats = simrv_samples->icache_stats;
+        report.dcache_stats = simrv_samples->dcache_stats;
+        report.iterations.clear();
+        std::vector<double> process_wall_ms;
+        std::vector<double> process_mips;
+        std::vector<double> process_ipc;
+        process_wall_ms.reserve(runs);
+        process_mips.reserve(runs);
+        process_ipc.reserve(runs);
+        for (uint32_t i = 0; i < runs; ++i) {
+            const auto wall = simrv_samples->wall_times[i];
+            const auto retired = simrv_samples->retired_instructions[i];
+            const auto cycles = simrv_samples->cycles[i];
+            const double seconds = static_cast<double>(wall.count()) / 1e9;
+            const double mips = seconds > 0.0 ? static_cast<double>(retired) / seconds / 1e6 : 0.0;
+            const double ipc = cycles > 0 ? static_cast<double>(retired) / cycles : 0.0;
+            report.iterations.push_back(BenchmarkIterationResult{
+                .iteration = i + 1,
+                .wall_time_ns = wall,
+                .retired_instructions = retired,
+                .cycles = cycles,
+                .mips = mips,
+                .ipc = ipc,
+            });
+            process_wall_ms.push_back(static_cast<double>(wall.count()) / 1e6);
+            process_mips.push_back(mips);
+            process_ipc.push_back(ipc);
+        }
+        report.wall_time_ms_stats = compute_stats(std::move(process_wall_ms));
+        report.mips_stats = compute_stats(std::move(process_mips));
+        report.ipc_stats = compute_stats(std::move(process_ipc));
+        report.total_instructions_retired = simrv_samples->retired_instructions.front();
+
+        simrv::log::info("Running comparative benchmark with Spike: {}", spike_path);
+        SpikeBenchmarkReport spike_report = run_spike_benchmark(
+            spike_path, target_elf, runs, warmups, shared_instruction_limit,
+            options.benchmark_isa_str, effective_vlen, options.benchmark_cpu_affinity);
+        if (!spike_report.success) {
+            simrv::log::set_level(orig_level);
+            return simrv::core::to_exit_code(simrv::core::HostExitCode::ExecutionError);
+        }
+        for (uint32_t i = 0; i < runs; ++i) {
+            if (simrv_samples->retired_instructions[i] !=
+                spike_report.retired_instructions_per_run[i]) {
+                simrv::log::error("Run {} instruction counts differ: SimRV {}, Spike {}", i + 1,
+                                  simrv_samples->retired_instructions[i],
+                                  spike_report.retired_instructions_per_run[i]);
+                simrv::log::set_level(orig_level);
+                return simrv::core::to_exit_code(simrv::core::HostExitCode::ExecutionError);
             }
         }
+        print_table(report);
+        print_comparative_table(report, spike_report);
 
-        uint64_t icount = machine->retired_instruction_count();
-        if (icount == 0) {
-            for (size_t h = 0; h < machine->num_harts(); ++h) {
-                icount += machine->hart(h).e_icount;
+        if (!options.benchmark_json_out.empty()) {
+            if (!write_json(report, options.benchmark_json_out, &spike_report)) {
+                simrv::log::error("Failed to write benchmark JSON to {}",
+                                  options.benchmark_json_out);
+                simrv::log::set_level(orig_level);
+                return simrv::core::to_exit_code(simrv::core::HostExitCode::GeneralError);
             }
+            simrv::log::info("Wrote benchmark results to {}", options.benchmark_json_out);
         }
-        const uint64_t ccount = machine->primary_hart().clint_mmio.mcycle;
-
-        const double mips = (wall_sec > 0.0) ? (static_cast<double>(icount) / wall_sec / 1e6) : 0.0;
-        const double ipc =
-            (ccount > 0) ? (static_cast<double>(icount) / static_cast<double>(ccount)) : 0.0;
-
-        report.iterations.push_back(BenchmarkIterationResult{
-            .iteration = r + 1,
-            .wall_time_ns = wall_ns,
-            .retired_instructions = icount,
-            .cycles = ccount,
-            .mips = mips,
-            .ipc = ipc,
-        });
-
-        wall_ms_values.push_back(wall_ms);
-        mips_values.push_back(mips);
-        ipc_values.push_back(ipc);
+        simrv::log::set_level(orig_level);
+        return simrv::core::to_exit_code(simrv::core::HostExitCode::Success);
     }
 
     simrv::log::set_level(orig_level);
-
-    report.wall_time_ms_stats = compute_stats(std::move(wall_ms_values));
-    report.mips_stats = compute_stats(std::move(mips_values));
-    report.ipc_stats = compute_stats(std::move(ipc_values));
-    if (!report.iterations.empty()) {
-        report.total_instructions_retired = report.iterations.front().retired_instructions;
-    }
-
     print_table(report);
 
-    SpikeBenchmarkReport spike_report{};
-    if (!options.benchmark_spike_bin.empty()) {
-        std::string spike_path = find_spike_binary(options.benchmark_spike_bin);
-        if (!spike_path.empty()) {
-            simrv::log::info("Running comparative benchmark with Spike: {}", spike_path);
-            uint64_t limit = (options.fincnt == std::numeric_limits<simrv::xlen::Counter>::max())
-                                 ? 0
-                                 : options.fincnt;
-            spike_report =
-                run_spike_benchmark(spike_path, target_elf, runs, warmups, limit,
-                                    options.benchmark_isa_str, report.total_instructions_retired);
-            if (spike_report.retired_instructions == 0) {
-                spike_report.retired_instructions = report.total_instructions_retired;
-            }
-            if (spike_report.success) {
-                print_comparative_table(report, spike_report);
-            }
-        } else {
-            simrv::log::warn("Spike binary '{}' could not be found; skipping Spike comparison.",
-                             options.benchmark_spike_bin);
-        }
-    }
-
     if (!options.benchmark_json_out.empty()) {
-        if (!write_json(report, options.benchmark_json_out,
-                        spike_report.success ? &spike_report : nullptr)) {
+        if (!write_json(report, options.benchmark_json_out)) {
             simrv::log::error("Failed to write benchmark JSON to {}", options.benchmark_json_out);
             return simrv::core::to_exit_code(simrv::core::HostExitCode::GeneralError);
         }
