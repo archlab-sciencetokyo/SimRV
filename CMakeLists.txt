@@ -27,6 +27,9 @@ option(SIMRV_ENABLE_TOOLING
        "Enable release validation helpers" OFF)
 option(SIMRV_ENABLE_LINUX_TOOLS
        "Enable Linux image build and launch helper targets" OFF)
+option(SIMRV_VERIFY_HEADER_SETS
+       "Add a target to verify installed public headers compile independently"
+       OFF)
 
 set(SIMRV_GIT_BRANCH "unknown")
 set(SIMRV_GIT_SHA "unknown")
@@ -344,31 +347,39 @@ target_link_libraries(simrv-tools PRIVATE simrv-tooling)
 target_link_libraries(simrv-config-wizard PRIVATE simrv-tooling)
 simrv_add_tool(simrv-benchmark src/tools/BenchmarkTool.cpp)
 target_link_libraries(simrv-benchmark PRIVATE simrv-tooling)
-simrv_add_tool(simrv-act src/tools/ActRunner.cpp)
-simrv_add_tool(simrv-vector src/tools/VectorRunner.cpp)
-add_executable(simrv-parity src/tools/RtlParity.cpp src/rtl/ParityRegistry.cpp)
-target_include_directories(simrv-parity PRIVATE ${PROJECT_SOURCE_DIR}/include
+simrv_add_tool(simrv-act4-tests src/tools/ActRunner.cpp)
+target_link_libraries(simrv-act4-tests PRIVATE simrv-tooling)
+simrv_add_tool(simrv-vector-tests src/tools/VectorRunner.cpp)
+target_link_libraries(simrv-vector-tests PRIVATE simrv-tooling)
+add_executable(simrv-rtl-parity src/tools/RtlParity.cpp src/rtl/ParityRegistry.cpp)
+target_include_directories(simrv-rtl-parity PRIVATE ${PROJECT_SOURCE_DIR}/include
                                                 ${PROJECT_BINARY_DIR}/generated)
-target_link_libraries(simrv-parity PRIVATE simrv-runtime ${CMAKE_DL_LIBS})
-simrv_apply_options(simrv-parity)
-set_property(TARGET simrv-parity PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
+target_link_libraries(simrv-rtl-parity PRIVATE simrv-runtime simrv-tooling ${CMAKE_DL_LIBS})
+simrv_apply_options(simrv-rtl-parity)
+set_property(TARGET simrv-rtl-parity PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
 if(SIMRV_ENABLE_LINUX_TOOLS AND UNIX)
-  add_executable(simrv-linux-builder-post-build src/tools/BuildrootPostBuild.cpp)
-  simrv_apply_options(simrv-linux-builder-post-build)
+  add_executable(simrv-buildroot-post-build src/tools/BuildrootPostBuild.cpp)
+  target_include_directories(simrv-buildroot-post-build PRIVATE ${PROJECT_SOURCE_DIR}/include
+                                                               ${PROJECT_BINARY_DIR}/generated)
+  simrv_apply_options(simrv-buildroot-post-build)
   add_executable(simrv-linux-builder src/tools/LinuxBuilder.cpp)
+  target_include_directories(simrv-linux-builder PRIVATE ${PROJECT_SOURCE_DIR}/include
+                                                        ${PROJECT_BINARY_DIR}/generated)
   target_compile_definitions(
     simrv-linux-builder PRIVATE
     SIMRV_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
     SIMRV_INSTALL_DATADIR="${CMAKE_INSTALL_DATADIR}"
-    SIMRV_BUILDROOT_POST_BUILD_PATH="$<TARGET_FILE:simrv-linux-builder-post-build>")
-  add_dependencies(simrv-linux-builder simrv-linux-builder-post-build)
+    SIMRV_BUILDROOT_POST_BUILD_PATH="$<TARGET_FILE:simrv-buildroot-post-build>")
+  add_dependencies(simrv-linux-builder simrv-buildroot-post-build)
   simrv_apply_options(simrv-linux-builder)
 endif()
 
 if(BUILD_TESTING OR SIMRV_ENABLE_TOOLING)
   simrv_add_tool(simrv-smoke src/tools/GaSmoke.cpp)
   simrv_add_tool(simrv-release-check src/tools/ReleaseCheck.cpp)
+  target_link_libraries(simrv-release-check PRIVATE simrv-tooling)
   simrv_add_tool(simrv-evidence src/tools/ReleaseEvidence.cpp)
+  target_link_libraries(simrv-evidence PRIVATE simrv-tooling)
   simrv_add_tool(simrv-check-artifacts src/tools/CheckLinuxArtifacts.cpp)
 endif()
 

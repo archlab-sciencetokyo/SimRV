@@ -1,15 +1,17 @@
-.TH SIMRV-LINUX-BUILDER-POST-BUILD 1 "November 2026" "SimRV 3.0" "User Commands"
+.TH SIMRV-BUILDROOT-POST-BUILD 1 "November 2026" "SimRV 3.0" "User Commands"
 .SH NAME
-simrv-linux-builder-post-build \- prepare a Buildroot target for SimRV
+simrv-buildroot-post-build \- prepare a Buildroot target for SimRV
 .SH SYNOPSIS
-.B simrv-linux-builder-post-build
+.B simrv-buildroot-post-build
 .RI [ options ]
 .SH DESCRIPTION
-.B simrv-linux-builder-post-build
+.B simrv-buildroot-post-build
 is a helper invoked by
 .BR simrv-linux-builder (1)
 during Buildroot image generation. It applies the SimRV image settings and
 finalizes the target root filesystem. Users normally invoke the Linux Builder
 instead of running this helper directly.
+.PP
+Use B--versionR to display the SimRV version.
 .SH SEE ALSO
 .BR simrv-linux-builder (1)

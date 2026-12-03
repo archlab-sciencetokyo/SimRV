@@ -1,7 +1,7 @@
 name: RISC-V behavior mismatch
 description: Report a result that may not match the RISC-V specification
 title: "[correctness]: "
-labels: ["correctness"]
+labels: ["type:correctness"]
 body:
   - type: textarea
     attributes:

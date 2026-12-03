@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,8 @@ struct BenchmarkOptions : RuntimeOptions {
     bool benchmark_nanobench = false;
     std::string benchmark_suite;
     std::string benchmark_isa_str;
+    std::string benchmark_simrv_bin;
+    std::optional<uint32_t> benchmark_cpu_affinity;
 };
 
 /**
@@ -68,6 +71,14 @@ struct BenchmarkCacheStats {
  */
 struct BenchmarkReport {
     std::string elf_path;
+    std::string workload_sha256;
+    std::string isa;
+    std::string stop_policy;
+    uint64_t instruction_limit = 0;
+    uint32_t vlen = 0;
+    std::optional<uint32_t> cpu_affinity;
+    std::string host_fingerprint;
+    std::string host_metadata;
     std::string execution_mode;
     uint32_t warmups = 0;
     uint32_t runs = 0;
@@ -94,6 +105,7 @@ struct SpikeBenchmarkReport {
     BenchmarkStats mips_stats{};
     uint64_t retired_instructions = 0;
     bool success = false;
+    bool process_timing = true;
 };
 
 /**

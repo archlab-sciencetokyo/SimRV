@@ -1,12 +1,12 @@
-.TH SIMRV-ACT 1 "November 2026" "SimRV 3.0" "User Commands"
+.TH SIMRV-ACT4-TESTS 1 "November 2026" "SimRV 3.0" "User Commands"
 .SH NAME
-simrv-act \- run the RISC-V RVA23 Architecture Certification Tests
+simrv-act4-tests \- run the RISC-V RVA23 Architecture Certification Tests
 .SH SYNOPSIS
-.B simrv-act
+.B simrv-act4-tests
 .RI [ options ]
 .RI [ --elf-dir DIR ]
 .SH DESCRIPTION
-.B simrv-act
+.B simrv-act4-tests
 runs generated ACT4 ELF tests using SimRV and writes a JSON test report.
 .SH OPTIONS
 .TP
@@ -15,6 +15,9 @@ Directory containing generated ACT4 ELF files. Required.
 .TP
 .B \-\-simrv \fIPATH\fR
 Select the SimRV executable.
+.TP
+.B \-\-mode \fIMODE\fR
+Select \fBinstruction-fast\fR (default) or \fBcycle-accurate\fR execution.
 .TP
 .B \-\-report \fIPATH\fR
 Write the evaluation report as JSON.
@@ -34,6 +37,9 @@ The original fast-mode result remains authoritative for the suite totals and exi
 .TP
 .B \-\-filter \fIPATTERN\fR
 Run only ELF files whose names contain this pattern.
+.TP
+.B \-\-version
+Display the SimRV version and exit.
 .TP
 .B \-h, \-\-help
 Display help and exit.

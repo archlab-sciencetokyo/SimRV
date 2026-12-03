@@ -1725,10 +1725,12 @@ auto format_speed_value(double mips) -> std::string {
     return std::format("{} KIPS", simrv::util::format_with_commas(kips));
 }
 
-auto render_progress_bar(double percent, bool tty, std::string_view c_fill,
+auto render_progress_bar(double percent, int total_blocks, bool tty, std::string_view c_fill,
                          std::string_view c_empty, std::string_view c_reset) -> std::string {
-    const int total_blocks = 10;
-    const int filled = std::clamp(static_cast<int>(std::round(percent / 10.0)), 0, total_blocks);
+    if (total_blocks <= 0) return {};
+    const int filled = std::clamp(
+        static_cast<int>(std::round(percent * static_cast<double>(total_blocks) / 100.0)), 0,
+        total_blocks);
     std::string bar = "[";
     if (tty) {
         bar += c_fill;
@@ -1844,9 +1846,16 @@ void Tracer::print_summary() {
     const bool has_c =
         (machine_.primary_hart().state().misa & (1ULL << ('c' - 'a'))) != 0 || ccount > 0;
     if (has_c) {
-        const auto bar = render_progress_bar(comp_ratio, tty, c_cyan, c_dim, c_reset);
-        row(std::format("  {:<22}: {:>5.1f}%  {}  ({} insns)", "Compressed RVC Share", comp_ratio,
-                        bar, format_with_commas(ccount)));
+        const auto share_prefix =
+            std::format("  {:<22}: {:>5.1f}%  ", "Compressed RVC Share", comp_ratio);
+        const auto share_suffix = std::format("  ({} insns)", format_with_commas(ccount));
+        constexpr size_t summary_row_width = 66;
+        const size_t fixed_width = visual_width(share_prefix) + visual_width(share_suffix);
+        const int bar_blocks = fixed_width + 2 < summary_row_width
+                                   ? static_cast<int>(summary_row_width - fixed_width - 2)
+                                   : 0;
+        const auto bar = render_progress_bar(comp_ratio, bar_blocks, tty, c_cyan, c_dim, c_reset);
+        row(std::format("{}{}{}", share_prefix, bar, share_suffix));
     }
     row(std::format("  {:<22}: {}0x{:016x}{}", "Final Primary PC", c_yellow,
                     machine_.primary_hart().state().pc.raw(), c_reset));

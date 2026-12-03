@@ -224,6 +224,7 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                     fetch_operands(machine);
                     if (active_context().pending_exception.has_value()) return false;
                     if (!execute_stage(machine)) return false;
+                    if (ca_state.waiting_for_interconnect) return false;
                     writeback->executed = true;
                     if (writeback->context.traits.is_mem_load || writeback->context.traits.is_cfu ||
                         is_store_conditional(writeback->context)) {
@@ -297,6 +298,7 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                     }
                 }
             }
+            if (!ready && ca_state.waiting_for_interconnect) return;
             if (ready && (Spec.memory_stages == 0 || writeback->serializing) &&
                 !writeback->memory_complete) {
                 const auto misses_before = dcache.miss_count();
