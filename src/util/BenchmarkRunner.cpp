@@ -804,8 +804,23 @@ auto run_benchmark(const BenchmarkOptions& options) -> int {
     }
 
     // Measurement phase
+    const uint64_t instruction_limit =
+        options.fincnt == std::numeric_limits<simrv::xlen::Counter>::max()
+            ? 0
+            : static_cast<uint64_t>(options.fincnt);
+    auto [host_fingerprint, host_metadata] = benchmark_host_metadata();
     BenchmarkReport report{
         .elf_path = target_elf,
+        .workload_sha256 = simrv::util::sha256_file(target_elf).value_or(""),
+        .isa = options.benchmark_isa_str.empty()
+                   ? std::string(simrv::isa::profile_default_isa_string(options.profile))
+                   : options.benchmark_isa_str,
+        .stop_policy = instruction_limit > 0 ? "instruction_limit" : "guest_completion",
+        .instruction_limit = instruction_limit,
+        .vlen = options.vlen,
+        .cpu_affinity = options.benchmark_cpu_affinity,
+        .host_fingerprint = std::move(host_fingerprint),
+        .host_metadata = host_metadata.dump(2, ' ', false, Json::error_handler_t::replace),
         .execution_mode = execution_mode_str(options.execution_mode),
         .warmups = warmups,
         .runs = runs,
