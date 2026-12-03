@@ -130,12 +130,10 @@ auto run_compare_mode(const std::string& file1, const std::string& file2, bool a
     bool compatible = false;
     bool mode_comparison = false;
     try {
-        const bool has_contract = baseline.value("schema_version", 0) == 3 &&
-                                  candidate.value("schema_version", 0) == 3 &&
-                                  baseline.contains("contract") &&
-                                  candidate.contains("contract") &&
-                                  baseline["contract"].is_object() &&
-                                  candidate["contract"].is_object();
+        const bool has_contract =
+            baseline.value("schema_version", 0) == 3 && candidate.value("schema_version", 0) == 3 &&
+            baseline.contains("contract") && candidate.contains("contract") &&
+            baseline["contract"].is_object() && candidate["contract"].is_object();
         const auto baseline_hash = baseline.value("workload_sha256", std::string{});
         const auto candidate_hash = candidate.value("workload_sha256", std::string{});
         const auto baseline_host = baseline.value("host_fingerprint", std::string{});
@@ -156,8 +154,7 @@ auto run_compare_mode(const std::string& file1, const std::string& file2, bool a
                                         "machine initialization and guest execution";
             baseline_contract.erase("execution_mode");
             candidate_contract.erase("execution_mode");
-            same_contract = fast_ca_pair && standalone &&
-                            baseline_contract == candidate_contract;
+            same_contract = fast_ca_pair && standalone && baseline_contract == candidate_contract;
             mode_comparison = same_contract;
         } else if (has_contract) {
             same_contract = baseline["contract"] == candidate["contract"];
@@ -203,16 +200,16 @@ auto run_compare_mode(const std::string& file1, const std::string& file2, bool a
     std::println("  Speedup Ratio         : {:10.3f}x ({:+.2f}%)", speedup, delta_pct);
     const auto baseline_wall = report_stat(baseline, "wall_time_ms", "median");
     const auto candidate_wall = report_stat(candidate, "wall_time_ms", "median");
-    if ((baseline_wall && *baseline_wall < 100.0) ||
-        (candidate_wall && *candidate_wall < 100.0)) {
+    if ((baseline_wall && *baseline_wall < 100.0) || (candidate_wall && *candidate_wall < 100.0)) {
         std::println("  Note: sub-100 ms samples are sensitive to startup and host scheduling.");
         std::println("        Increase workload duration for steadier throughput results.");
     }
     const auto baseline_cv = report_stat(baseline, "wall_time_ms", "cv_percent");
     const auto candidate_cv = report_stat(candidate, "wall_time_ms", "cv_percent");
     if ((baseline_cv && *baseline_cv > 5.0) || (candidate_cv && *candidate_cv > 5.0)) {
-        std::println("  Note: timing CV exceeds 5%; inspect host load and rerun before drawing"
-                     " conclusions.");
+        std::println(
+            "  Note: timing CV exceeds 5%; inspect host load and rerun before drawing"
+            " conclusions.");
     }
 
     return 0;
@@ -363,6 +360,12 @@ int main(int argc, char** argv) {
         std::println(std::cerr, "--cpu is available only for process-level --spike comparisons");
         return 2;
     }
+#ifndef __linux__
+    if (cpu_affinity) {
+        std::println(std::cerr, "--cpu process affinity is supported only on Linux");
+        return 2;
+    }
+#endif
     if (enable_spike && spike_bin.empty()) {
         spike_bin = simrv::util::find_spike_binary();
         if (spike_bin.empty()) {

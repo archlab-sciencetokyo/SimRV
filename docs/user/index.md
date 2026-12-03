@@ -588,7 +588,8 @@ The `simrv-benchmark` suite measures simulation throughput (KIPS/MIPS), memory f
 simrv-benchmark --suite realworld
 
 # Compare performance against Spike and export JSON metrics, including L1 cache statistics
-simrv-benchmark --suite realworld --spike "$(which spike)" --json results.json
+simrv-benchmark --suite realworld --spike "$(which spike)" \
+  --isa rv64gc_zicsr_zifencei_zicntr --json results.json
 
 # Benchmark IA and CA independently, then compare their throughput
 simrv-benchmark --mode fast --runs 5 --warmup 1 --limit 100000 workload.elf --json ia.json

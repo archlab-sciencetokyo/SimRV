@@ -1944,6 +1944,10 @@ void Tracer::print_summary() {
         } else {
             row(std::format("  {:<22}: 0 hits / 0 misses", "L1 Data Cache"));
         }
+        row(std::format("  {:<22}: {}", "I-Cache Replacements",
+                        format_with_commas(machine_.primary_hart().icache.replacement_count())));
+        row(std::format("  {:<22}: {}", "D-Cache Replacements",
+                        format_with_commas(machine_.primary_hart().dcache.replacement_count())));
 
         const auto& bp_stats = machine_.primary_hart().branch_predictor.stats();
         if (bp_stats.direction_predictions > 0) {
