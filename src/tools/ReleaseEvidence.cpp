@@ -233,7 +233,7 @@ auto main(int argc, char* argv[]) -> int {
                                           {"skipped", total_skipped},
                                           {"unavailable", total_unavailable}}},
                         {"suites", std::move(suite_json)}};
-    out << document.dump(2) << '\n';
+    out << document.dump(2, ' ', false, Json::error_handler_t::replace) << '\n';
     if (!out) {
         std::println(std::cerr, "Failed to write output file: {}", output_file.string());
         return 1;

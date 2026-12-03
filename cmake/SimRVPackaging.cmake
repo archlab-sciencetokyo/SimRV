@@ -142,6 +142,15 @@ install(
   FILES docs/man/simrv-act4-tests.1 docs/man/simrv-vector-tests.1
   DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
   COMPONENT Tests)
+install(
+  FILES docs/man/simrv-parity.1 docs/man/simrv-linux-builder-post-build.1
+       docs/man/simrv-cpu-wizard.1
+  DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+  COMPONENT Tools)
+install(
+  FILES docs/man/simrv-act.1 docs/man/simrv-vector.1
+  DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+  COMPONENT Tests)
 
 configure_package_config_file(
   cmake/SimRVConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/SimRVConfig.cmake"
