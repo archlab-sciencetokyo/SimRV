@@ -5,10 +5,11 @@ guests and provides RV32 guest compatibility. Native RV32 builds remain a source
 target and are not distributed separately.
 
 Linux release archives target x86-64 and AArch64. The AArch64 archive uses a generic ARMv8-A
-baseline and is intended for 64-bit Raspberry Pi OS, including Raspberry Pi 5; Pi hardware testing
-is still pending. Native macOS source builds are smoke-tested on macOS 26 for Apple silicon and
-Intel; macOS packages are not published yet. VirtIO-FS directory sharing is Linux-only. User-mode
-networking uses libslirp on Linux and macOS. SimRV also uses POSIX terminal I/O, file descriptors,
+baseline and is intended for compatible 64-bit Linux systems. Native macOS source builds are
+smoke-tested on macOS 26 for Apple silicon and Intel. Release archives include the simulator and
+companion binaries for both architectures; they require Homebrew's Boost and libslirp libraries.
+VirtIO-FS directory sharing is Linux-only. User-mode networking uses libslirp on Linux and macOS.
+SimRV also uses POSIX terminal I/O, file descriptors,
 polling, and process APIs that Windows does not provide natively, so a native Windows port would
 need substantial rework. [WSL2](https://learn.microsoft.com/windows/wsl/) is the practical
 compatibility option: it runs a real Linux kernel and userland and is readily available on Windows.
@@ -22,10 +23,10 @@ as prereleases.
 Install libslirp with the platform package manager before configuring: `brew install libslirp` on
 macOS, `dnf install libslirp-devel` on Fedora, or `apt install libslirp-dev` on Debian and Ubuntu.
 
-The macOS build is an experimental source-build target, validated on macOS 26 with GCC 16 on both
-Apple silicon and Intel. The regular CI runs `simrv --help` as a startup smoke test. It does not
-qualify every TUI feature or provide a macOS installer. Successful non-PR CI runs publish
-architecture-specific test binaries as workflow artifacts; those are not release packages.
+The macOS build is validated on macOS 26 with GCC 16 on both Apple silicon and Intel. Release
+archives contain the simulator and companion tools, and require Homebrew's Boost and libslirp
+libraries at runtime. Add the extracted `bin` directory to `PATH`. The binaries are not signed or
+notarized, and CI smoke tests do not qualify every TUI feature.
 
 Install the build tools with Homebrew, then configure and build using the same compiler settings as
 the compatibility job:
@@ -40,7 +41,7 @@ cmake -S . -B build/macos -G Ninja \
   -DSIMRV_ALLOW_UNQUALIFIED_TOOLCHAIN=ON \
   -DSIMRV_ENABLE_LTO=OFF
 cmake --build build/macos --target SimRV --parallel 2
-build/macos/SimRV --help
+build/macos/simrv --help
 ```
 
 The [Build and Test workflow](https://github.com/archlab-sciencetokyo/SimRV/actions/workflows/build-and-test.yml)
@@ -95,8 +96,9 @@ simrv --version
 
 Install `simrv-devel-*.rpm` to develop C++ applications against SimRV, `simrv-tools-*.rpm` for
 the configuration wizard, generic parity/benchmark utilities, and Linux/Buildroot image builder,
-`simrv-tests-*.rpm` for the compliance test runners, or
-Upgrade by
+and `simrv-tests-*.rpm` for the compliance test runners. The ACT4 and vector runners require
+separately obtained test sources, generated ELFs, and/or cross-toolchains; these are not bundled.
+See the [verification runner guide](verification.md) for prerequisites and examples. Upgrade by
 installing the corresponding packages from a newer bundle. Remove them with
 `sudo dnf remove simrv simrv-devel simrv-tools simrv-tests`.
 
@@ -154,8 +156,8 @@ headers, library, or CMake package and cannot serve as an SDK.
 
 ## Supported Linux distributions
 
-Native RPM and DEB packages are qualified in release CI on these x86-64 distributions. Portable
-TGZ archives are published for x86-64 and AArch64 Linux:
+Native RPM and DEB packages are built for x86-64 and AArch64, with package installation and removal
+checked in release CI. Portable TGZ archives are published for both Linux architectures:
 
 !!! info "Choose an install format"
     Use the RPM or DEB bundle for OS-managed installation and removal. Choose the static TGZ for
@@ -164,8 +166,8 @@ TGZ archives are published for x86-64 and AArch64 Linux:
 
 | Package | Tested distributions | Notes |
 | --- | --- | --- |
-| RPM | Rocky Linux 10 and Fedora 44 | Built against the RHEL 10 glibc baseline; the simulator statically links its C++ runtime. |
-| DEB | Ubuntu 24.04 and Debian sid | Built against Ubuntu 24.04; the simulator statically links its C++ runtime. |
+| RPM | Rocky Linux 10 and Fedora 44 | x86-64 and AArch64 packages, built against the RHEL 10 glibc baseline; the simulator statically links its C++ runtime. |
+| DEB | Ubuntu 24.04 and Debian sid | amd64 and arm64 packages, built against Ubuntu 24.04; the simulator statically links its C++ runtime. |
 | Static TGZ | Fedora 40, Ubuntu 22.04/24.04, Debian 12/13, and newer x86-64 or AArch64 Linux | Does not require glibc, libstdc++, or TOML runtime packages. |
 
 The native packages are tested rather than promised for every derivative. Use the static TGZ when a
@@ -177,7 +179,7 @@ distribution is outside this matrix or when package-manager integration is unava
 | --- | --- | --- |
 | `simrv` | Simulator, CPU model configs, user docs, example assembly/source, and classroom mission files | x86-64 or AArch64 Linux host; RV64 guests and RV32 guest compatibility |
 | `simrv-devel` | Public C++ headers, static runtime library, and `SimRV::runtime` CMake package | Optional native SDK; C++23 compiler and host-compatible C++ standard library |
-| `simrv-tools` | CPU configuration wizard, generic parity/tuning, benchmarking, and optional Linux/Buildroot image builder with its templates and profiles | Standalone utilities; image building requires Linux host build dependencies, and RTL parity also needs the selected external RTL/toolchain environment |
+| `simrv-tools` | CPU configuration wizard, RTL parity, benchmarking, and optional Linux/Buildroot image builder with its templates and profiles | Standalone utilities; image building requires Linux host build dependencies, and RTL parity also needs the selected external RTL/toolchain environment |
 | `simrv-tests` | Architectural compliance test drivers (ACT4 and Vector test runners) | Standalone test execution drivers; requires separately prepared test suites |
 
 Packages do not include a RISC-V cross compiler, generated guest ELF files, Linux images, or

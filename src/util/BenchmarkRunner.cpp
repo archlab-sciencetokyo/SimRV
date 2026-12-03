@@ -7,8 +7,12 @@
 
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -26,8 +30,10 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
+#include "simrv/core/BuildInfo.hpp"
 #include "simrv/core/Cpu.hpp"
 #include "simrv/core/ExitCode.hpp"
 #include "simrv/core/Logger.hpp"
@@ -35,6 +41,8 @@
 #include "simrv/core/TelemetrySink.hpp"
 #include "simrv/third_party/nanobench.h"
 #include "simrv/util/FormatUtil.hpp"
+#include "simrv/util/Json.hpp"
+#include "simrv/util/Sha256.hpp"
 
 namespace simrv::util {
 
@@ -305,89 +313,139 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
                 const SpikeBenchmarkReport* spike_report = nullptr) -> bool {
     std::ofstream out(path, std::ios::trunc);
     if (!out) return false;
-
-    out << "{\n";
-    out << "  \"schema_version\": 1,\n";
-    out << "  \"elf\": \"" << report.elf_path << "\",\n";
-    out << "  \"execution_mode\": \"" << report.execution_mode << "\",\n";
-    out << "  \"warmup_runs\": " << report.warmups << ",\n";
-    out << "  \"measured_runs\": " << report.runs << ",\n";
-    out << "  \"simrv\": {\n";
-    out << "    \"wall_time_ms\": {\n";
-    out << "      \"mean\": " << report.wall_time_ms_stats.mean << ",\n";
-    out << "      \"median\": " << report.wall_time_ms_stats.median << ",\n";
-    out << "      \"min\": " << report.wall_time_ms_stats.min << ",\n";
-    out << "      \"max\": " << report.wall_time_ms_stats.max << ",\n";
-    out << "      \"stddev\": " << report.wall_time_ms_stats.stddev << ",\n";
-    out << "      \"cv_percent\": " << report.wall_time_ms_stats.cv_percent << "\n";
-    out << "    },\n";
-    out << "    \"mips\": {\n";
-    out << "      \"mean\": " << report.mips_stats.mean << ",\n";
-    out << "      \"median\": " << report.mips_stats.median << ",\n";
-    out << "      \"min\": " << report.mips_stats.min << ",\n";
-    out << "      \"max\": " << report.mips_stats.max << ",\n";
-    out << "      \"stddev\": " << report.mips_stats.stddev << ",\n";
-    out << "      \"cv_percent\": " << report.mips_stats.cv_percent << "\n";
-    out << "    },\n";
-    out << "    \"ipc\": {\n";
-    out << "      \"mean\": " << report.ipc_stats.mean << ",\n";
-    out << "      \"median\": " << report.ipc_stats.median << ",\n";
-    out << "      \"min\": " << report.ipc_stats.min << ",\n";
-    out << "      \"max\": " << report.ipc_stats.max << ",\n";
-    out << "      \"stddev\": " << report.ipc_stats.stddev << ",\n";
-    out << "      \"cv_percent\": " << report.ipc_stats.cv_percent << "\n";
-    out << "    },\n";
-    out << "    \"cache\": {\n";
-    out << "      \"sample\": \"first_measured_run_aggregate\",\n";
-    out << "      \"available\": "
-        << (report.execution_mode == "cycle-accurate" ? "true" : "false") << ",\n";
-    const auto icache_metrics = calculate_cache_metrics(report.icache_stats);
-    const auto dcache_metrics = calculate_cache_metrics(report.dcache_stats);
-    out << "      \"l1-icache\": {\n";
-    out << "        \"hits\": " << report.icache_stats.hits << ",\n";
-    out << "        \"misses\": " << report.icache_stats.misses << ",\n";
-    out << "        \"accesses\": " << icache_metrics.accesses << ",\n";
-    out << "        \"miss_rate_pct\": " << icache_metrics.miss_rate_pct << ",\n";
-    out << "        \"replacements\": " << report.icache_stats.replacements << "\n";
-    out << "      },\n";
-    out << "      \"l1-dcache\": {\n";
-    out << "        \"hits\": " << report.dcache_stats.hits << ",\n";
-    out << "        \"misses\": " << report.dcache_stats.misses << ",\n";
-    out << "        \"accesses\": " << dcache_metrics.accesses << ",\n";
-    out << "        \"miss_rate_pct\": " << dcache_metrics.miss_rate_pct << ",\n";
-    out << "        \"replacements\": " << report.dcache_stats.replacements << "\n";
-    out << "      }\n";
-    out << "    }\n";
-    out << "  }";
-
-    if (spike_report && spike_report->success) {
-        double speedup = (spike_report->mips_stats.median > 0.0)
-                             ? (report.mips_stats.median / spike_report->mips_stats.median)
-                             : 1.0;
-        out << ",\n  \"spike\": {\n";
-        out << "    \"executable\": \"" << spike_report->spike_path << "\",\n";
-        out << "    \"wall_time_ms\": {\n";
-        out << "      \"mean\": " << spike_report->wall_time_ms_stats.mean << ",\n";
-        out << "      \"median\": " << spike_report->wall_time_ms_stats.median << ",\n";
-        out << "      \"cv_percent\": " << spike_report->wall_time_ms_stats.cv_percent << "\n";
-        out << "    },\n";
-        out << "    \"mips\": {\n";
-        out << "      \"mean\": " << spike_report->mips_stats.mean << ",\n";
-        out << "      \"median\": " << spike_report->mips_stats.median << ",\n";
-        out << "      \"cv_percent\": " << spike_report->mips_stats.cv_percent << "\n";
-        out << "    }\n";
-        out << "  },\n";
-        out << "  \"comparison\": {\n";
-        out << "    \"speedup_ratio\": " << speedup << ",\n";
-        out << "    \"simrv_mips\": " << report.mips_stats.median << ",\n";
-        out << "    \"spike_mips\": " << spike_report->mips_stats.median << "\n";
-        out << "  }\n";
-    } else {
-        out << "\n";
+    const auto stats_json = [](const BenchmarkStats& stats, bool has_multiple_samples) {
+        return Json{{"mean", stats.mean},     {"median", stats.median},
+                    {"min", stats.min},       {"max", stats.max},
+                    {"stddev", stats.stddev},
+                    {"cv_percent", has_multiple_samples ? Json(stats.cv_percent) : Json(nullptr)}};
+    };
+    Json iterations = Json::array();
+    for (const auto& iteration : report.iterations) {
+        iterations.push_back(Json{{"iteration", iteration.iteration},
+                                  {"wall_time_ns", iteration.wall_time_ns.count()},
+                                  {"retired_instructions", iteration.retired_instructions},
+                                  {"cycles", iteration.cycles},
+                                  {"mips", iteration.mips},
+                                  {"ipc", iteration.ipc}});
     }
 
-    out << "}\n";
-    return true;
+    const auto cache_stats_json = [](const BenchmarkCacheStats& stats) {
+        const auto metrics = calculate_cache_metrics(stats);
+        return Json{{"hits", stats.hits},
+                    {"misses", stats.misses},
+                    {"accesses", metrics.accesses},
+                    {"miss_rate_pct", metrics.miss_rate_pct},
+                    {"replacements", stats.replacements}};
+    };
+    Json result{
+        {"schema_version", 3},
+        {"timestamp_utc", utc_timestamp()},
+        {"simrv_version", simrv::buildinfo::kVersion},
+        {"git_branch", simrv::buildinfo::kGitBranch},
+        {"git_sha", simrv::buildinfo::kGitSha},
+        {"compiler", simrv::buildinfo::kCompiler},
+        {"compiler_version", simrv::buildinfo::kCompilerVersion},
+        {"build_type", simrv::buildinfo::kBuildType},
+        {"elf", report.elf_path},
+        {"workload_sha256", report.workload_sha256},
+        {"contract",
+         Json{{"isa", report.isa},
+              {"vlen", report.vlen},
+              {"execution_mode", report.execution_mode},
+              {"stop_policy", report.stop_policy},
+              {"instruction_limit", report.instruction_limit},
+              {"cpu_affinity", report.cpu_affinity ? Json(*report.cpu_affinity) : Json(nullptr)},
+              {"warmup_runs", report.warmups},
+              {"measured_runs", report.runs},
+              {"timing_scope", spike_report ? "simulator process launch and guest execution"
+                                             : "machine initialization and guest execution"},
+              {"compiler", simrv::buildinfo::kCompiler},
+              {"compiler_version", simrv::buildinfo::kCompilerVersion},
+              {"build_type", simrv::buildinfo::kBuildType}}},
+        {"host_fingerprint", report.host_fingerprint},
+        {"host", report.host_metadata.empty() ? Json::object() : Json::parse(report.host_metadata)},
+        {"timing_scope",
+         spike_report ? "simulator process launch and guest execution"
+                      : "machine initialization and guest execution; harness startup excluded"},
+        {"warmup_runs", report.warmups},
+        {"measured_runs", report.runs},
+        {"simrv", Json{{"wall_time_ms", stats_json(report.wall_time_ms_stats, report.runs > 1)},
+                       {"mips", stats_json(report.mips_stats, report.runs > 1)},
+                       {"ipc", stats_json(report.ipc_stats, report.runs > 1)},
+                       {"total_instructions_retired", report.total_instructions_retired},
+                       {"iterations", std::move(iterations)},
+                       {"cache", Json{{"sample", "first_measured_run_aggregate"},
+                                      {"available", report.execution_mode == "cycle-accurate"},
+                                      {"l1-icache", cache_stats_json(report.icache_stats)},
+                                      {"l1-dcache", cache_stats_json(report.dcache_stats)}}}}}};
+
+    if (spike_report && spike_report->success) {
+        Json spike_iterations = Json::array();
+        for (size_t i = 0; i < spike_report->wall_times.size(); ++i) {
+            const auto wall_time = spike_report->wall_times[i];
+            const double wall_seconds = static_cast<double>(wall_time.count()) / 1e9;
+            const double mips =
+                wall_seconds > 0.0
+                    ? static_cast<double>(spike_report->retired_instructions) / wall_seconds / 1e6
+                    : 0.0;
+            spike_iterations.push_back(
+                Json{{"iteration", i + 1},
+                     {"wall_time_ns", wall_time.count()},
+                     {"retired_instructions", spike_report->retired_instructions},
+                     {"mips", mips}});
+        }
+        const double speedup = spike_report->mips_stats.median > 0.0
+                                   ? report.mips_stats.median / spike_report->mips_stats.median
+                                   : 0.0;
+        result["spike"] = Json{{"executable", spike_report->spike_path},
+                               {"timing_scope", "child process launch and guest execution"},
+                               {"wall_time_ms", stats_json(spike_report->wall_time_ms_stats,
+                                                           spike_report->runs > 1)},
+                               {"mips", stats_json(spike_report->mips_stats,
+                                                   spike_report->runs > 1)},
+                               {"iterations", std::move(spike_iterations)}};
+        result["comparison"] = Json{{"speedup_ratio", speedup},
+                                    {"simrv_mips", report.mips_stats.median},
+                                    {"spike_mips", spike_report->mips_stats.median}};
+    }
+
+    out << result.dump(2, ' ', false, Json::error_handler_t::replace) << '\n';
+    return static_cast<bool>(out);
+}
+
+auto benchmark_host_metadata() -> std::pair<std::string, Json> {
+    struct utsname system{};
+    Json host = Json::object();
+    std::string os = "unknown";
+    std::string arch = "unknown";
+    if (::uname(&system) == 0) {
+        os = std::string(system.sysname) + " " + system.release;
+        arch = system.machine;
+        host["os"] = os;
+        host["architecture"] = arch;
+    }
+    host["logical_cpus"] = std::thread::hardware_concurrency();
+    double loads[3]{};
+    if (::getloadavg(loads, 3) == 3) {
+        host["load_average"] = Json::array({loads[0], loads[1], loads[2]});
+    } else {
+        host["load_average"] = nullptr;
+    }
+    std::string cpu_model = "unknown";
+#ifdef __linux__
+    std::ifstream cpuinfo("/proc/cpuinfo");
+    std::string line;
+    while (std::getline(cpuinfo, line)) {
+        if (line.starts_with("model name\t:") || line.starts_with("Hardware\t:")) {
+            cpu_model = line.substr(line.find(':') + 1);
+            const auto first = cpu_model.find_first_not_of(" \t");
+            if (first != std::string::npos) cpu_model.erase(0, first);
+            break;
+        }
+    }
+#endif
+    host["cpu_model"] = cpu_model;
+    return {simrv::util::sha256(os + "\n" + arch + "\n" + cpu_model), std::move(host)};
 }
 
 }  // namespace

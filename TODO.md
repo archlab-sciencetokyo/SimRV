@@ -1,3 +1,28 @@
+# SimRV 3.1.0 plan
+
+Goal: keep the established RV32/RV64 correctness and packaging gates while improving cycle-accurate qualification and companion tooling. Native tuning is experimental; do not trade architectural correctness or portable release behavior for a CoreMark-only gain.
+
+The beta work branch is `feature/3.1.0-beta.1`, based on `v3.0.0-rc.20-5` (`d0c6d78`).
+
+## Phase 1: Beta.1 baseline
+
+- [x] Move large native-test CPU fixtures off the process stack. Five CPU fixtures in MemoryProtectionTests now use heap storage.
+- [x] Document reproducible provisioning of the pinned RISC-V ISA and vector corpora and link the ACT4 generation/provenance workflow. The RISC-V ISA ELFs and generated ACT ELFs stay outside tracked source.
+- [x] Create the beta work branch from the current worktree at `v3.0.0-rc.20-5`.
+
+## Phase 2: Performance and host coverage
+
+- [ ] Qualify Zacas and Zabha across instruction and cycle modes. AMOCAS now serializes in the CA pipeline so its implicit `rd` compare input is resolved at writeback; a cycle-mode AMOCAS.W plus dependent-load regression passes on RV32 and RV64. Audit cross-hart compare-and-swap atomicity, wide-access fault precision, and interconnect retries before claiming full Zacas support.
+- [ ] Run the complete RVA23 ACT4 suite in cycle-accurate mode and investigate failures. The available RV64 ISA corpus passed 612/612 tests across the three- and five-stage pipelines. Recent focused CA buckets pass for vector arithmetic (874/874), floating vector operations (173/173), Zv operations (99/99), and vector memory families Vls (1,240/1,240), Vss (288/288), Vso (128/128), and Vsm (16/16). A refreshed 60-second-limit run passed 3,132/3,202 (55 failures, 15 timeouts); 70 of the 70 failed/timed-out tests passed on detailed-mode comparison. The H_vucsr CSR-classification gap is fixed and all 7 H-privileged tests now pass in CA. Remaining reproducible failures cluster around Ssnpm pointer masking, two-stage translation/fault reporting, and interrupt delivery; S_Zicntr is the lone test that timed out at 60 seconds. A PMM low-tag sweep currently differs at a load result in cycle mode while detailed mode passes, so the pipeline-specific pointer-mask path still needs tracing.
+- [ ] Validate whether CoreMark-trained PGO helps other workloads before recommending it. Same-source Clang 22 PGO + ThinLTO measured 259.29 MIPS vs. 237.84 native baseline (+9.0%); against native Spike, medians were 259.31 vs. 260.91 MIPS over 20 alternating runs, with three Spike outliers (CV 8.5%).
+
+## Beta.1 qualification and release
+
+- [ ] Pass the existing clean GCC/Clang and RV32/RV64 build matrix, release checks, smoke tests, and gate suites; include `hosted-rv32` and the complete RVA23 ACT4 suite.
+- [ ] Validate the four CPack components and portable Linux, RPM, and DEB outputs in clean environments; inspect package contents and dependencies.
+- [ ] Before cutting the beta, synchronize the version in CMakeLists.txt, release manifest, CITATION.cff, and CHANGELOG.md, then run the release checker and confirm CI is green.
+- [ ] Create the `v3.1.0-beta.1` tag and publish only after the candidate is merged and all required CI qualification is green.
+
 # SimRV 3.0.0 GA release
 
 Branch: `release/3.0.0`

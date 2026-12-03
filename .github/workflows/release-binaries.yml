@@ -240,7 +240,7 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
           report="$ACT_WORKDIR/rva23s64/simrv-report.json"
           set +e
-          build/rv64-release/simrv-act \
+          build/rv64-release/simrv-act4-tests \
             --simrv build/rv64-release/simrv \
             --elf-dir "$ACT_WORKDIR/rva23s64/elfs" \
             --report "$report" --jobs "$(nproc)" --vlen 128 --max-failures 1000 \
@@ -264,8 +264,17 @@ jobs:
         run: ctest --test-dir build/${{ matrix.arch }}-release --output-on-failure -L release
 
   rpm-packages:
-    runs-on: ubuntu-latest
+    name: RPM packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
     container:
       # Rocky Linux 10 is the supported RPM baseline. GCC Toolset 15 supplies
       # the C++23 library; the executable statically links that runtime.
@@ -279,6 +288,8 @@ jobs:
       - name: Validate release tag
         id: names
         uses: ./.github/actions/resolve-simrv-version
+        with:
+          arch: ${{ matrix.arch }}
       - name: Cache Boost 1.83 headers
         id: cache-boost
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -324,7 +335,7 @@ jobs:
       - name: Setup ccache
         uses: ./.github/actions/setup-ccache
         with:
-          key-prefix: rockylinux10-rpm
+          key-prefix: rockylinux10-rpm-${{ matrix.arch }}
       - name: Configure and build RHEL 10 baseline
         shell: bash
         run: |
@@ -370,13 +381,24 @@ jobs:
           for package in "${rpms[@]}"; do rpm -qpl "$package" >/dev/null; done
           runtime_rpm="$(find packages -maxdepth 1 -name 'simrv-[0-9]*.rpm' -type f)"
           tools_rpm="$(find packages -maxdepth 1 -name 'simrv-tools-[0-9]*.rpm' -type f)"
+          tests_rpm="$(find packages -maxdepth 1 -name 'simrv-tests-[0-9]*.rpm' -type f)"
           development_rpm="$(find packages -maxdepth 1 -name 'simrv-devel-[0-9]*.rpm' -type f)"
+          rpm_arch="$(rpm -qp --qf '%{ARCH}' "$runtime_rpm")"
+          test "$rpm_arch" = "${{ matrix.arch }}"
           rpm -qpl "$runtime_rpm" > packages/runtime-rpm-contents.txt
           rpm -qpl "$tools_rpm" > packages/tools-rpm-contents.txt
+          rpm -qpl "$tests_rpm" > packages/tests-rpm-contents.txt
           rpm -qpl "$development_rpm" > packages/development-rpm-contents.txt
           grep -q '/usr/bin/simrv$' packages/runtime-rpm-contents.txt
+          grep -q '/usr/bin/simrv-rtl-parity$' packages/tools-rpm-contents.txt
           grep -q '/usr/bin/simrv-config-wizard$' packages/tools-rpm-contents.txt
+          grep -q '/usr/bin/simrv-parity$' packages/tools-rpm-contents.txt
+          grep -q '/usr/bin/simrv-act4-tests$' packages/tests-rpm-contents.txt
+          grep -q '/usr/bin/simrv-vector-tests$' packages/tests-rpm-contents.txt
+          grep -q '/usr/bin/simrv-act$' packages/tests-rpm-contents.txt
+          grep -q '/usr/bin/simrv-vector$' packages/tests-rpm-contents.txt
           grep -q '/usr/bin/simrv-linux-builder$' packages/tools-rpm-contents.txt
+          grep -q '/usr/bin/simrv-buildroot-post-build$' packages/tools-rpm-contents.txt
           grep -q '/usr/bin/simrv-linux-builder-post-build$' packages/tools-rpm-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/scripts/linux-versions.conf$' packages/tools-rpm-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/scripts/templates/virt-rv64.dts$' packages/tools-rpm-contents.txt
@@ -415,15 +437,50 @@ jobs:
           rpmlint --rpmlintrc "$rpmlint_config" packages/*.rpm
           dnf install -y packages/*.rpm
           simrv --version | grep -F "${{ steps.names.outputs.simrv_version }}"
+          for binary in simrv-config-wizard simrv-tools simrv-rtl-parity simrv-benchmark \
+                        simrv-act4-tests simrv-vector-tests simrv-linux-builder \
+                        simrv-buildroot-post-build; do
+            "$binary" --version | grep -F "${{ steps.names.outputs.simrv_version }}"
+          done
+          simrv-rtl-parity --list-targets
+          simrv-parity --list-targets
+          simrv-act4-tests --help
+          simrv-vector-tests --help
+          set +e
+          post_build_usage="$(simrv-linux-builder-post-build 2>&1)"
+          post_build_status=$?
+          set -e
+          test "$post_build_status" -eq 2
+          grep -q '^Usage: simrv-buildroot-post-build' <<< "$post_build_usage"
           cmake -S tests/package-consumer -B packages/consumer-build
           cmake --build packages/consumer-build
           packages/consumer-build/simrv-package-consumer
-          dnf remove -y simrv-devel
+          dnf remove -y simrv-devel simrv-tools simrv-tests
           rpm -q simrv >/dev/null
           if rpm -q simrv-devel >/dev/null 2>&1; then
             echo "simrv-devel remained installed after removal" >&2
             exit 1
           fi
+          for path in \
+            /usr/bin/simrv-config-wizard /usr/bin/simrv-cpu-wizard \
+            /usr/bin/simrv-tools /usr/bin/simrv-rtl-parity /usr/bin/simrv-parity \
+            /usr/bin/simrv-benchmark /usr/bin/simrv-linux-builder \
+            /usr/bin/simrv-buildroot-post-build /usr/bin/simrv-act4-tests \
+            /usr/bin/simrv-linux-builder-post-build \
+            /usr/bin/simrv-act /usr/bin/simrv-vector-tests /usr/bin/simrv-vector \
+            /usr/share/SimRV/LinuxBuilder /usr/share/man/man1/simrv-tools.1.gz \
+            /usr/share/man/man1/simrv-rtl-parity.1.gz \
+            /usr/share/man/man1/simrv-benchmark.1.gz \
+            /usr/share/man/man1/simrv-config-wizard.1.gz \
+            /usr/share/man/man1/simrv-linux-builder.1.gz \
+            /usr/share/man/man1/simrv-buildroot-post-build.1.gz \
+            /usr/share/man/man1/simrv-act4-tests.1.gz \
+            /usr/share/man/man1/simrv-vector-tests.1.gz; do
+            if [[ -e "$path" || -L "$path" ]]; then
+              echo "Companion package removal left $path behind" >&2
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.names.outputs.asset_base }}-rpm
@@ -483,9 +540,92 @@ jobs:
           path: ${{ steps.names.outputs.asset_base }}.tar.gz
           retention-days: 14
 
+  macos-binaries:
+    name: macOS companion binaries (${{ matrix.arch }})
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            arch: arm64
+          - runner: macos-26-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve release version
+        id: names
+        uses: ./.github/actions/resolve-simrv-version
+      - name: Install build tools and runtime libraries
+        run: brew install boost libslirp cmake ninja gcc
+      - name: Configure and build release binaries
+        run: |
+          set -euo pipefail
+          cmake -S . -B build/macos-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-16 \
+            -DCMAKE_CXX_COMPILER=g++-16 \
+            -DSIMRV_XLEN=64 \
+            -DSIMRV_ALLOW_UNQUALIFIED_TOOLCHAIN=ON \
+            -DSIMRV_ENABLE_LTO=OFF \
+            -DSIMRV_ENABLE_LINUX_TOOLS=OFF
+          cmake --build build/macos-release --target simrv-package-binaries \
+            --parallel "$(sysctl -n hw.ncpu)"
+          mkdir -p staging
+          cmake --install build/macos-release --prefix "$PWD/staging" \
+            --component Runtime
+          cmake --install build/macos-release --prefix "$PWD/staging" \
+            --component Tools
+          cmake --install build/macos-release --prefix "$PWD/staging" \
+            --component Tests
+          test -x staging/bin/simrv
+          test -x staging/bin/simrv-benchmark
+          test -x staging/bin/simrv-tools
+          test -x staging/bin/simrv-act4-tests
+          test -x staging/bin/simrv-vector-tests
+          test -x staging/bin/simrv-rtl-parity
+          lipo -verify_arch "${{ matrix.arch }}" staging/bin/simrv
+          staging/bin/simrv --version | grep -F "${{ steps.names.outputs.simrv_version }}"
+          for binary in simrv-config-wizard simrv-tools simrv-rtl-parity simrv-benchmark \
+                        simrv-act4-tests simrv-vector-tests; do
+            "staging/bin/$binary" --version | grep -F "${{ steps.names.outputs.simrv_version }}"
+          done
+          staging/bin/simrv-benchmark --help
+          staging/bin/simrv-tools --help
+          staging/bin/simrv-act4-tests --help
+          staging/bin/simrv-vector-tests --help
+          staging/bin/simrv-rtl-parity --list-targets
+          cat > staging/README.txt <<'EOF'
+          SimRV macOS companion binaries
+
+          This archive contains the SimRV simulator and companion tools for the
+          architecture named in the archive filename. Install Homebrew dependencies
+          with: brew install boost libslirp
+          Add the archive's bin directory to PATH. These binaries are not signed or
+          notarized; macOS may require local approval before first use.
+          EOF
+          archive="SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}.tar.gz"
+          tar -czf "$archive" -C staging .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}
+          path: SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}.tar.gz
+          retention-days: 14
+
   debian-packages:
-    runs-on: ubuntu-latest
+    name: DEB packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
     container:
       # Build against Noble's glibc baseline. GCC 15 provides std::flat_map and
       # std::flat_set; static C++ runtime linkage keeps the package runnable on
@@ -517,10 +657,12 @@ jobs:
       - name: Validate release tag
         id: names
         uses: ./.github/actions/resolve-simrv-version
+        with:
+          arch: ${{ matrix.arch }}
       - name: Setup ccache
         uses: ./.github/actions/setup-ccache
         with:
-          key-prefix: ubuntu2404-deb
+          key-prefix: ubuntu2404-deb-${{ matrix.arch }}
       - name: Configure and build
         shell: bash
         run: |
@@ -569,13 +711,28 @@ jobs:
           for package in "${debs[@]}"; do dpkg-deb --contents "$package" >/dev/null; done
           runtime_deb="$(find packages -maxdepth 1 -name 'simrv_[0-9]*.deb' -type f)"
           tools_deb="$(find packages -maxdepth 1 -name 'simrv-tools_[0-9]*.deb' -type f)"
+          tests_deb="$(find packages -maxdepth 1 -name 'simrv-tests_[0-9]*.deb' -type f)"
           development_deb="$(find packages -maxdepth 1 -name 'simrv-devel_[0-9]*.deb' -type f)"
+          deb_arch="$(dpkg-deb --field "$runtime_deb" Architecture)"
+          if [[ "${{ matrix.arch }}" == aarch64 ]]; then
+            test "$deb_arch" = arm64
+          else
+            test "$deb_arch" = amd64
+          fi
           dpkg-deb --contents "$runtime_deb" > packages/runtime-deb-contents.txt
           dpkg-deb --contents "$tools_deb" > packages/tools-deb-contents.txt
+          dpkg-deb --contents "$tests_deb" > packages/tests-deb-contents.txt
           dpkg-deb --contents "$development_deb" > packages/development-deb-contents.txt
           grep -q '/usr/bin/simrv$' packages/runtime-deb-contents.txt
+          grep -q '/usr/bin/simrv-rtl-parity$' packages/tools-deb-contents.txt
           grep -q '/usr/bin/simrv-config-wizard$' packages/tools-deb-contents.txt
+          grep -q '/usr/bin/simrv-parity$' packages/tools-deb-contents.txt
+          grep -q '/usr/bin/simrv-act4-tests$' packages/tests-deb-contents.txt
+          grep -q '/usr/bin/simrv-vector-tests$' packages/tests-deb-contents.txt
+          grep -q '/usr/bin/simrv-act$' packages/tests-deb-contents.txt
+          grep -q '/usr/bin/simrv-vector$' packages/tests-deb-contents.txt
           grep -q '/usr/bin/simrv-linux-builder$' packages/tools-deb-contents.txt
+          grep -q '/usr/bin/simrv-buildroot-post-build$' packages/tools-deb-contents.txt
           grep -q '/usr/bin/simrv-linux-builder-post-build$' packages/tools-deb-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/scripts/linux-versions.conf$' packages/tools-deb-contents.txt
           grep -q '/usr/share/SimRV/LinuxBuilder/scripts/templates/virt-rv64.dts$' packages/tools-deb-contents.txt
@@ -613,6 +770,21 @@ jobs:
           fi
           apt-get install -y ./packages/*.deb
           simrv --version | grep -F "${{ steps.names.outputs.simrv_version }}"
+          for binary in simrv-config-wizard simrv-tools simrv-rtl-parity simrv-benchmark \
+                        simrv-act4-tests simrv-vector-tests simrv-linux-builder \
+                        simrv-buildroot-post-build; do
+            "$binary" --version | grep -F "${{ steps.names.outputs.simrv_version }}"
+          done
+          simrv-rtl-parity --list-targets
+          simrv-parity --list-targets
+          simrv-act4-tests --help
+          simrv-vector-tests --help
+          set +e
+          post_build_usage="$(simrv-linux-builder-post-build 2>&1)"
+          post_build_status=$?
+          set -e
+          test "$post_build_status" -eq 2
+          grep -q '^Usage: simrv-buildroot-post-build' <<< "$post_build_usage"
           cmake -S tests/package-consumer -B packages/consumer-build
           cmake --build packages/consumer-build
           packages/consumer-build/simrv-package-consumer
@@ -621,7 +793,7 @@ jobs:
           lintian --fail-on warning \
             --suppress-tags malformed-contact,too-many-contacts,no-changelog,no-copyright-file,uncompressed-manual-page,unstripped-binary-or-object,hardening-no-pie,binary-from-other-architecture,statically-linked-binary,no-code-sections \
             packages/*.deb
-          apt-get remove -y simrv-devel
+          apt-get remove -y simrv-devel simrv-tools simrv-tests
           dpkg-query -W -f='${Status}' simrv | grep -Fx 'install ok installed'
           development_status="$(dpkg-query -W -f='${Status}' simrv-devel 2>/dev/null || true)"
           if [[ "${development_status}" == 'install ok installed' ]]; then
@@ -629,6 +801,26 @@ jobs:
             exit 1
           fi
           test ! -e /usr/include/simrv/core/MachineConfig.hpp
+          for path in \
+            /usr/bin/simrv-config-wizard /usr/bin/simrv-cpu-wizard \
+            /usr/bin/simrv-tools /usr/bin/simrv-rtl-parity /usr/bin/simrv-parity \
+            /usr/bin/simrv-benchmark /usr/bin/simrv-linux-builder \
+            /usr/bin/simrv-buildroot-post-build /usr/bin/simrv-act4-tests \
+            /usr/bin/simrv-linux-builder-post-build \
+            /usr/bin/simrv-act /usr/bin/simrv-vector-tests /usr/bin/simrv-vector \
+            /usr/share/SimRV/LinuxBuilder /usr/share/man/man1/simrv-tools.1 \
+            /usr/share/man/man1/simrv-rtl-parity.1 \
+            /usr/share/man/man1/simrv-benchmark.1 \
+            /usr/share/man/man1/simrv-config-wizard.1 \
+            /usr/share/man/man1/simrv-linux-builder.1 \
+            /usr/share/man/man1/simrv-buildroot-post-build.1 \
+            /usr/share/man/man1/simrv-act4-tests.1 \
+            /usr/share/man/man1/simrv-vector-tests.1; do
+            if [[ -e "$path" || -L "$path" ]]; then
+              echo "Companion package removal left $path behind" >&2
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.names.outputs.asset_base }}-deb
@@ -701,7 +893,7 @@ jobs:
 
   publish-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [guest-architecture-check, rpm-packages, debian-packages, portable-musl, package-distro-matrix]
+    needs: [guest-architecture-check, rpm-packages, debian-packages, portable-musl, macos-binaries, package-distro-matrix]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -719,7 +911,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends createrepo-c dpkg-dev
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: SimRV-linux-*-v*
+          pattern: SimRV-*-v*
           path: staging
           merge-multiple: true
       - name: Bundle native packages
@@ -730,13 +922,17 @@ jobs:
           mkdir -p dist rpm-packages deb-packages
           find staging -type f -name '*.rpm' -exec cp {} rpm-packages/ \;
           find staging -type f -name '*.deb' -exec cp {} deb-packages/ \;
-          test "$(find rpm-packages -type f -name '*.rpm' | wc -l)" -eq 4
-          test "$(find deb-packages -type f -name '*.deb' | wc -l)" -eq 4
+          test "$(find rpm-packages -type f -name '*.rpm' | wc -l)" -eq 8
+          test "$(find deb-packages -type f -name '*.deb' | wc -l)" -eq 8
+          test "$(find rpm-packages -type f -name '*.x86_64.rpm' | wc -l)" -eq 4
+          test "$(find rpm-packages -type f -name '*.aarch64.rpm' | wc -l)" -eq 4
+          test "$(find deb-packages -type f -name '*_amd64.deb' | wc -l)" -eq 4
+          test "$(find deb-packages -type f -name '*_arm64.deb' | wc -l)" -eq 4
           createrepo_c rpm-packages
           test -f rpm-packages/repodata/repomd.xml
           grep -q 'type="primary"' rpm-packages/repodata/repomd.xml
           (cd deb-packages && dpkg-scanpackages . /dev/null > Packages)
-          test "$(grep -c '^Package: ' deb-packages/Packages)" -eq 4
+          test "$(grep -c '^Package: ' deb-packages/Packages)" -eq 8
           grep -q '^Package: simrv-devel$' deb-packages/Packages
           grep -q '^Filename: \./simrv' deb-packages/Packages
           grep -q '^Depends: simrv ' deb-packages/Packages
@@ -746,7 +942,9 @@ jobs:
             -C deb-packages -czf "dist/SimRV-deb-packages-v${VERSION}.tar.gz" .
           cp staging/SimRV-linux-x86_64-v${VERSION}.tar.gz dist/
           cp staging/SimRV-linux-aarch64-v${VERSION}.tar.gz dist/
-          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 4
+          cp staging/SimRV-macos-arm64-v${VERSION}.tar.gz dist/
+          cp staging/SimRV-macos-x86_64-v${VERSION}.tar.gz dist/
+          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 6
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SimRV-release-assets

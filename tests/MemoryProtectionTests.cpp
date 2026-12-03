@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <string>
 
 #include "simrv/core/Cpu.hpp"
@@ -192,7 +193,8 @@ void test_pmp_machine_mode_and_locks() {
 }
 
 void test_pmp_csr_locking_and_updates() {
-    simrv::core::CPU cpu{};
+    auto cpu_storage = std::make_unique<simrv::core::CPU>();
+    auto& cpu = *cpu_storage;
     cpu.reset();
 
     // Write pmpcfg0 and pmpaddr0
@@ -267,7 +269,8 @@ void test_pmp_mmu_page_walk() {
 }
 
 void test_smepmp_status_tracking() {
-    simrv::core::CPU cpu{};
+    auto cpu_storage = std::make_unique<simrv::core::CPU>();
+    auto& cpu = *cpu_storage;
     cpu.reset();
 
     expect(!cpu.state().has_locked_pmp, "Initial has_locked_pmp is false");
@@ -540,7 +543,8 @@ void test_tlb_global_mappings() {
 
 // 9. Global page (G-bit) semantics in Fast-Path Soft TLB
 void test_soft_tlb_global_mappings() {
-    simrv::core::CPU cpu{};
+    auto cpu_storage = std::make_unique<simrv::core::CPU>();
+    auto& cpu = *cpu_storage;
     constexpr simrv::xlen::Address kVaddr = 0x20000;
     constexpr simrv::xlen::PhysAddr kPaddr{0x80020000};
     constexpr simrv::xlen::Address kVpn = kVaddr >> 12;
@@ -582,24 +586,21 @@ void test_soft_tlb_rejects_vpns_outside_compact_tag() {
     simrv::core::SoftTlbEntry entry;
     std::array<simrv::xlen::Byte, 256> host_page{};
     constexpr simrv::xlen::VpnIndex kVpn = 0x12345;
-    constexpr simrv::xlen::VpnIndex kUnrepresentableVpn =
-        (simrv::xlen::VpnIndex{1} << 46U) | kVpn;
+    constexpr simrv::xlen::VpnIndex kUnrepresentableVpn = (simrv::xlen::VpnIndex{1} << 46U) | kVpn;
     constexpr simrv::xlen::PrivilegeLevel kPrivilege = simrv::xlen::PrivilegeLevel::Supervisor;
     constexpr uint64_t kAsid = 3;
     constexpr uint32_t kEpoch = 7;
 
-    entry.set(kVpn, kAsid, kPrivilege, kEpoch, simrv::xlen::PhysAddr{0x80012000},
-              host_page.data());
+    entry.set(kVpn, kAsid, kPrivilege, kEpoch, simrv::xlen::PhysAddr{0x80012000}, host_page.data());
     expect(entry.matches(kVpn, kAsid, kPrivilege, kEpoch),
            "Soft TLB caches a VPN within its compact tag width");
-    expect(entry.host_ptr(simrv::xlen::VirtAddr{(kVpn << 12U) | 0x40U}) ==
-               host_page.data() + 0x40U,
+    expect(entry.host_ptr(simrv::xlen::VirtAddr{(kVpn << 12U) | 0x40U}) == host_page.data() + 0x40U,
            "Soft TLB host pointer preserves the page offset");
     expect(!entry.matches(kUnrepresentableVpn, kAsid, kPrivilege, kEpoch),
            "Soft TLB rejects high VPNs instead of aliasing a low VPN");
 
-    entry.set(kUnrepresentableVpn, kAsid, kPrivilege, kEpoch,
-              simrv::xlen::PhysAddr{0x90012000}, host_page.data());
+    entry.set(kUnrepresentableVpn, kAsid, kPrivilege, kEpoch, simrv::xlen::PhysAddr{0x90012000},
+              host_page.data());
     expect(entry.matches(kVpn, kAsid, kPrivilege, kEpoch),
            "Unrepresentable VPN insertion leaves the valid low VPN entry intact");
     expect(!entry.matches(kUnrepresentableVpn, kAsid, kPrivilege, kEpoch),
@@ -748,7 +749,8 @@ void test_ratified_privilege_csrs() {
     using simrv::core::TrapController;
     using simrv::xlen::PrivilegeLevel;
 
-    simrv::core::CPU cpu{};
+    auto cpu_storage = std::make_unique<simrv::core::CPU>();
+    auto& cpu = *cpu_storage;
     const auto misa = cpu.state().misa;
 
     // A. Verify architectural privilege checking via TrapController / csr_access_permitted
@@ -921,7 +923,8 @@ void test_read_only_csr_write_rejection() {
     using simrv::isa::ExceptionCode;
     using simrv::xlen::PrivilegeLevel;
 
-    simrv::core::CPU cpu{};
+    auto cpu_storage = std::make_unique<simrv::core::CPU>();
+    auto& cpu = *cpu_storage;
     cpu.state().priv = PrivilegeLevel::Machine;
 
     const auto check_ro = [&](Csr csr, const char* name) {

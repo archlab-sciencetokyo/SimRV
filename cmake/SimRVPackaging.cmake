@@ -6,25 +6,16 @@ set_target_properties(SimRV PROPERTIES EXPORT_NAME cli OUTPUT_NAME simrv)
 install(
   TARGETS SimRV simrv-runtime simrv-devel
   EXPORT SimRVTargets
+  FILE_SET simrv_public_headers DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+  COMPONENT Development
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Runtime
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT Development
-  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT Development
-  INCLUDES
-  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT Development)
 
 install(
-  DIRECTORY include/simrv
-  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-  COMPONENT Development
-  FILES_MATCHING
-  PATTERN "*.hpp"
-  PATTERN "*.h")
-install(
-  DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated/"
-  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-  COMPONENT Development
-  FILES_MATCHING
-  PATTERN "*.hpp")
+  FILES include/simrv/third_party/nlohmann/LICENSE.MIT
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/simrv/third_party/nlohmann
+  COMPONENT Development)
 install(
   DIRECTORY schemas/
   DESTINATION ${CMAKE_INSTALL_DATADIR}/SimRV/schemas
@@ -38,16 +29,25 @@ install(
   COMPONENT Runtime)
 
 install(
-  TARGETS simrv-config-wizard simrv-tools simrv-parity simrv-benchmark
+  TARGETS simrv-config-wizard simrv-tools simrv-rtl-parity simrv-benchmark
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  COMPONENT Tools)
+install(
+  CODE "set(_simrv_wizard_alias \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/simrv-cpu-wizard\")\nfile(REMOVE \"\${_simrv_wizard_alias}\")\nfile(CREATE_LINK \"simrv-config-wizard\" \"\${_simrv_wizard_alias}\" SYMBOLIC)"
+  COMPONENT Tools)
+install(
+  CODE "foreach(_simrv_alias IN ITEMS simrv-parity)\n  set(_simrv_alias_path \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/\${_simrv_alias}\")\n  file(REMOVE \"\${_simrv_alias_path}\")\n  file(CREATE_LINK simrv-rtl-parity \"\${_simrv_alias_path}\" SYMBOLIC)\nendforeach()"
   COMPONENT Tools)
 if(TARGET simrv-linux-builder)
   install(
-    TARGETS simrv-linux-builder simrv-linux-builder-post-build
+    TARGETS simrv-linux-builder simrv-buildroot-post-build
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     COMPONENT Tools)
   install(
-    FILES docs/man/simrv-linux-builder.1 docs/man/simrv-linux-builder-post-build.1
+    CODE "set(_simrv_post_build_alias \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/simrv-linux-builder-post-build\")\nfile(REMOVE \"\${_simrv_post_build_alias}\")\nfile(CREATE_LINK simrv-buildroot-post-build \"\${_simrv_post_build_alias}\" SYMBOLIC)"
+    COMPONENT Tools)
+  install(
+    FILES docs/man/simrv-linux-builder.1 docs/man/simrv-buildroot-post-build.1
     DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
     COMPONENT Tools)
   install(
@@ -71,8 +71,11 @@ if(TARGET simrv-linux-builder)
     COMPONENT Tools)
 endif()
 install(
-  TARGETS simrv-act simrv-vector
+  TARGETS simrv-act4-tests simrv-vector-tests
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  COMPONENT Tests)
+install(
+  CODE "foreach(_simrv_alias IN ITEMS simrv-act simrv-vector)\n  set(_simrv_alias_path \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/\${_simrv_alias}\")\n  file(REMOVE \"\${_simrv_alias_path}\")\n  if(_simrv_alias STREQUAL simrv-act)\n    file(CREATE_LINK simrv-act4-tests \"\${_simrv_alias_path}\" SYMBOLIC)\n  else()\n    file(CREATE_LINK simrv-vector-tests \"\${_simrv_alias_path}\" SYMBOLIC)\n  endif()\nendforeach()"
   COMPONENT Tests)
 
 # Native release packages contain the Runtime, Tools, Tests, and Development
@@ -81,10 +84,13 @@ install(
 # full project independently.
 add_custom_target(
   simrv-package-binaries
-  DEPENDS SimRV simrv-config-wizard simrv-tools simrv-parity simrv-benchmark
-          simrv-act simrv-vector)
+  DEPENDS SimRV simrv-config-wizard simrv-tools simrv-rtl-parity simrv-benchmark
+          simrv-act4-tests simrv-vector-tests)
 if(TARGET simrv-linux-builder)
   add_dependencies(simrv-package-binaries simrv-linux-builder)
+endif()
+if(TARGET simrv-buildroot-post-build)
+  add_dependencies(simrv-package-binaries simrv-buildroot-post-build)
 endif()
 install(
   DIRECTORY configs/models/
@@ -128,12 +134,12 @@ install(
 install(FILES docs/man/simrv.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
         COMPONENT Runtime)
 install(
-  FILES docs/man/simrv-tools.1 docs/man/simrv-config-wizard.1 docs/man/simrv-parity.1
+  FILES docs/man/simrv-tools.1 docs/man/simrv-config-wizard.1 docs/man/simrv-rtl-parity.1
        docs/man/simrv-benchmark.1
   DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
   COMPONENT Tools)
 install(
-  FILES docs/man/simrv-act.1 docs/man/simrv-vector.1
+  FILES docs/man/simrv-act4-tests.1 docs/man/simrv-vector-tests.1
   DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
   COMPONENT Tests)
 

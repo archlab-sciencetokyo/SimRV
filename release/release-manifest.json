@@ -4,8 +4,8 @@
   "version": "3.0.0",
   "release_tag": "v3.0.0",
   "host_support": {
-    "os": "Linux",
-    "architectures": ["x86_64", "aarch64"],
+    "os": ["Linux", "macOS"],
+    "architectures": ["x86_64", "aarch64", "arm64"],
     "compilers": {
       "gcc": "16+",
       "clang": "22+"
@@ -26,6 +26,10 @@
       "Ubuntu 24.04",
       "Debian 12",
       "Debian 13"
+    ],
+    "macos": [
+      "macOS 26 (Apple silicon)",
+      "macOS 26 (Intel)"
     ]
   },
   "guest_profiles": [
@@ -198,6 +202,8 @@
     "SimRV-linux-x86_64-v3.0.0.tar.gz",
     "SimRV-linux-aarch64-v3.0.0.tar.gz",
     "SimRV-rpm-packages-v3.0.0.tar.gz",
-    "SimRV-deb-packages-v3.0.0.tar.gz"
+    "SimRV-deb-packages-v3.0.0.tar.gz",
+    "SimRV-macos-arm64-v3.0.0.tar.gz",
+    "SimRV-macos-x86_64-v3.0.0.tar.gz"
   ]
 }

@@ -1,12 +1,12 @@
-.TH SIMRV-PARITY 1 "November 2026" "SimRV 3.0" "User Commands"
+.TH SIMRV-RTL-PARITY 1 "November 2026" "SimRV 3.0" "User Commands"
 .SH NAME
-simrv-parity \- compare SimRV execution with hardware-model targets
+simrv-rtl-parity \- compare SimRV execution with RTL targets
 .SH SYNOPSIS
-.B simrv-parity
+.B simrv-rtl-parity
 .RI [ options ]
 .RI [ target ]
 .SH DESCRIPTION
-.B simrv-parity
+.B simrv-rtl-parity
 evaluates SimRV against a registered RTL or hardware-model target. Targets may
 be built in or loaded from an external parity plugin.
 .SH OPTIONS
@@ -39,6 +39,9 @@ Write the evaluation summary as JSON.
 .B \-\-tune, \-\-quick, \-\-apply
 Tune configuration parameters, use a coarse search, or apply the selected
 parameters to the configuration file.
+.TP
+.B \-\-version
+Display the SimRV version and exit.
 .TP
 .B \-h, \-\-help
 Display help and exit.

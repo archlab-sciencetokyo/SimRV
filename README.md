@@ -222,7 +222,7 @@ Use `--spike-bin` and `--spike-elf` to override the Spike binary or comparison E
 
 Following the 3.0.0 GA release, the 3.x series focuses on companion tooling, broader host coverage, cycle-accurate ISA qualification, and reproducible performance:
 
-- **3.1 Beta & Companion Binaries**: Dedicated polish for companion tools (`simrv-benchmark`, `simrv-tools`, `simrv-act`, `simrv-vector`, `simrv-parity`, `simrv-config-wizard`), including aligned setup vs. runtime benchmark timing, UTC timestamps + version metadata in JSON reports, Raspberry Pi 5 / ARM64 presets, and CI cycle-accurate smoke coverage (`3stage`/`5stage`).
+- **3.1 Beta & Companion Binaries**: Dedicated polish for companion tools (`simrv-benchmark`, `simrv-tools`, `simrv-act4-tests`, `simrv-vector-tests`, `simrv-rtl-parity`, `simrv-config-wizard`), including aligned benchmark timing, UTC timestamps + build metadata in JSON reports, AArch64 development presets, and CI cycle-accurate smoke coverage (`3stage`/`5stage`).
 - **Full Cycle-Accurate RVA23 Qualification**: Closing remaining cycle-mode ACT4 edge cases (`Ssnpm` pointer masking, two-stage translation, `S_Zicntr`) and qualifying multi-hart atomicity and wide-access fault precision for `Zacas` and `Zabha`.
 - **Optional RVA23 Extensions**: Expanding cycle-accurate and functional verification for optional U64/S64 expansions (`Svadu`, `Zfh`/`Zvfh`, vector cryptography) beyond the mandatory RVA23 baseline.
 - **Native Performance & RTL Parity**: Evaluating PGO/ThinLTO and host-tuned AArch64/x86_64 execution against Spike alongside expanded RTL parity and microarchitectural model presets.

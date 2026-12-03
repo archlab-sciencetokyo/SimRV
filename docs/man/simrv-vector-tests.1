@@ -1,13 +1,13 @@
-.TH SIMRV-VECTOR 1 "November 2026" "SimRV 3.0" "User Commands"
+.TH SIMRV-VECTOR-TESTS 1 "November 2026" "SimRV 3.0" "User Commands"
 .SH NAME
-simrv-vector \- generate and run RISC-V vector tests
+simrv-vector-tests \- run the chipsalliance RISC-V vector tests
 .SH SYNOPSIS
-.B simrv-vector
+.B simrv-vector-tests
 .RI [ options ]
 .SH DESCRIPTION
-.B simrv-vector
-uses a RISC-V vector test generator and cross-toolchain to create and run vector
-instruction tests with SimRV.
+.B simrv-vector-tests
+uses the chipsalliance/riscv-vector-tests repository, a test generator, and a RISC-V
+cross-toolchain to create and run vector instruction tests with SimRV.
 .SH OPTIONS
 .TP
 .B \-\-simrv \fIPATH\fR
@@ -25,6 +25,12 @@ Set the artifact directory and vector test source directory. Required.
 .B \-\-vlen \fIBITS\fR
 Set the vector register length. The default is 256 bits.
 .TP
+.B \-\-mode \fIMODE\fR
+Select \fBfast\fR (default) or \fBcycle-accurate\fR execution.
+.TP
+.B \-\-timeout \fISECONDS\fR, \-\-generator-timeout \fISECONDS\fR
+Set the per-test execution timeout or maximum corpus-generation time.
+.TP
 .B \-\-jobs, \-j \fIN\fR
 Set the number of parallel test jobs.
 .TP
@@ -33,6 +39,12 @@ Filter generated instruction names.
 .TP
 .B \-\-generator \fIPATH\fR, \-\-configs-dir \fIPATH\fR
 Select a prebuilt generator or its configuration directory.
+.TP
+.B \-\-report \fIPATH\fR
+Write the result summary as JSON with a UTC timestamp and SimRV build metadata.
+.TP
+.B \-\-version
+Display the SimRV version and exit.
 .TP
 .B \-h, \-\-help
 Display help and exit.
