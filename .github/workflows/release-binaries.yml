@@ -24,7 +24,6 @@ concurrency:
 jobs:
   guest-architecture-check:
     name: Guest architecture (${{ matrix.arch }})
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     container:
@@ -542,7 +541,6 @@ jobs:
 
   macos-binaries:
     name: macOS companion binaries (${{ matrix.arch }})
-    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -609,6 +607,7 @@ jobs:
           archive="SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}.tar.gz"
           tar -czf "$archive" -C staging .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
         with:
           name: SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}
           path: SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}.tar.gz
