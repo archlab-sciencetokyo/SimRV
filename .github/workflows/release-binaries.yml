@@ -584,7 +584,7 @@ jobs:
           test -x staging/bin/simrv-act4-tests
           test -x staging/bin/simrv-vector-tests
           test -x staging/bin/simrv-rtl-parity
-          lipo -verify_arch "${{ matrix.arch }}" staging/bin/simrv
+          lipo staging/bin/simrv -verify_arch "${{ matrix.arch }}"
           staging/bin/simrv --version | grep -F "${{ steps.names.outputs.simrv_version }}"
           for binary in simrv-config-wizard simrv-tools simrv-rtl-parity simrv-benchmark \
                         simrv-act4-tests simrv-vector-tests; do
