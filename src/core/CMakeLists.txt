@@ -51,12 +51,24 @@ add_library(simrv-runtime STATIC
 )
 add_library(simrv::runtime ALIAS simrv-runtime)
 add_library(SimRV::runtime ALIAS simrv-runtime)
-target_include_directories(simrv-runtime PUBLIC
-  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-  $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/generated>
-  $<INSTALL_INTERFACE:include>
+# Keep new public headers in the install and verification sets automatically.
+file(GLOB_RECURSE SIMRV_PUBLIC_HEADERS CONFIGURE_DEPENDS
+  "${PROJECT_SOURCE_DIR}/include/simrv/*.h"
+  "${PROJECT_SOURCE_DIR}/include/simrv/*.hpp"
+)
+target_sources(simrv-runtime PUBLIC
+  FILE_SET simrv_public_headers TYPE HEADERS
+  BASE_DIRS
+    "${PROJECT_SOURCE_DIR}/include"
+    "${PROJECT_BINARY_DIR}/generated"
+  FILES
+    ${SIMRV_PUBLIC_HEADERS}
+    "${PROJECT_BINARY_DIR}/generated/simrv/core/BuildInfo.hpp"
 )
 target_compile_features(simrv-runtime PUBLIC cxx_std_23)
+if(SIMRV_VERIFY_HEADER_SETS)
+  set_property(TARGET simrv-runtime PROPERTY VERIFY_INTERFACE_HEADER_SETS ON)
+endif()
 set_target_properties(simrv-runtime PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   EXPORT_NAME runtime

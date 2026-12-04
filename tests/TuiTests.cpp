@@ -3128,8 +3128,8 @@ void test_responsive_labels_and_header() {
 
     // 1. On standard 80-column terminal, header line fits within inner_w (78)
     std::string const header_80 = strip_ansi(bar.render_row(0, 80));
-    expect(header_80.find("STEP") != std::string::npos,
-           "speed badge displays STEP when paused in compact 80-col mode");
+    expect(header_80.find("0.00 IPS") != std::string::npos,
+           "speed badge displays the current instruction rate when paused");
     expect(header_80.find("PAUSED  [PAUSED]") == std::string::npos,
            "no duplicate PAUSED badges in header");
 
@@ -3146,12 +3146,22 @@ void test_responsive_labels_and_header() {
         line_start = next_newline + 1;
     }
 
-    // 2. On wide 130-column terminal, full metrics and MAX speed format
+    // 2. On wide 130-column terminal, full metrics and throughput format
     std::string const header_130 = strip_ansi(bar.render_row(0, 130));
-    expect(header_130.find("MAX") != std::string::npos,
-           "wide header displays MAX speed badge when paused");
+    expect(header_130.find("0.00 IPS") != std::string::npos,
+           "wide header displays the current instruction rate when paused");
     expect(header_130.find("Instructions") != std::string::npos,
            "wide header displays full Instructions label");
+
+    bar.update_throughput(12'345, 0, 0.0);
+    expect(strip_ansi(bar.render_row(0, 130)).find("12.35 KIPS") != std::string::npos,
+           "speed badge scales instruction throughput to KIPS");
+    bar.update_throughput(12'345'678, 0, 0.0);
+    expect(strip_ansi(bar.render_row(0, 130)).find("12.35 MIPS") != std::string::npos,
+           "speed badge scales instruction throughput to MIPS");
+    bar.update_throughput(12'345'678'901, 0, 0.0);
+    expect(strip_ansi(bar.render_row(0, 130)).find("12.35 GIPS") != std::string::npos,
+           "speed badge scales instruction throughput to GIPS");
 
     // 3. Cache Set Occupancy Map dynamic wrapping
     simrv::tui::InspectorPane pane(machine);

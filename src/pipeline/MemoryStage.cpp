@@ -161,23 +161,7 @@ void CPU::memory_prepare_store_data(Machine& /*machine*/) {
                 (static_cast<uint32_t>(ctx.mem_rdata) == static_cast<uint32_t>(ctx.rrd)) &&
                 (static_cast<uint32_t>(ctx.mem_rdata_hi) == static_cast<uint32_t>(ctx.rrd_hi));
         } else {
-            switch (std::to_underlying(ctx.funct3)) {
-                case 0:
-                    ctx.cas_matched =
-                        static_cast<uint8_t>(ctx.mem_rdata) == static_cast<uint8_t>(ctx.rrd);
-                    break;
-                case 1:
-                    ctx.cas_matched =
-                        static_cast<uint16_t>(ctx.mem_rdata) == static_cast<uint16_t>(ctx.rrd);
-                    break;
-                case 2:
-                    ctx.cas_matched =
-                        static_cast<uint32_t>(ctx.mem_rdata) == static_cast<uint32_t>(ctx.rrd);
-                    break;
-                default:
-                    ctx.cas_matched = (ctx.mem_rdata == ctx.rrd);
-                    break;
-            }
+            ctx.cas_matched = isa::amocas_scalar_matches(ctx.mem_rdata, ctx.rrd, ctx.funct3);
         }
         ctx.mem_wdata = ctx.rrs2;
         ctx.mem_wdata_hi = ctx.rrs2_hi;

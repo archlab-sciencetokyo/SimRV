@@ -1,5 +1,40 @@
 # Contributing
 
+## First Contribution
+
+Start with the source-build prerequisites in the [README](README.md#building-from-source). Install
+the host dependencies for your platform from the [installation guide](docs/user/install.md), then
+clone the repository and build the RV64 development preset:
+
+```bash
+git clone https://github.com/archlab-sciencetokyo/SimRV.git
+cd SimRV
+cmake --preset rv64-dev
+cmake --build --preset rv64-dev
+```
+
+The `rv64-dev` preset is intended for iteration and builds without link-time optimization. List
+available tests with `ctest --test-dir build/rv64-dev -N`; run a focused test by name while working:
+
+```bash
+ctest --test-dir build/rv64-dev --output-on-failure -R '<test-name-regex>'
+```
+
+Before opening a PR that changes code or headers, run the RV64 and RV32 development gates:
+
+```bash
+ctest --preset rv64-dev-gate
+
+cmake --preset rv32-dev
+cmake --build --preset rv32-dev
+ctest --preset rv32-dev-gate
+```
+
+For architecture orientation, begin with the [architecture overview](docs/architecture/overview.md).
+Core implementation is under `src/`, public interfaces are under `include/simrv/`, and C++ tests are
+under `tests/`. Browse [open issues](https://github.com/archlab-sciencetokyo/SimRV/issues) for scoped
+work, or open an issue to discuss a larger change before starting.
+
 ## What to Propose
 
 Issues are the place for bug reports, questions, general feedback, and feature or design
@@ -42,7 +77,7 @@ to `dev`. Do not push tags or publish releases until all qualification matrix ch
 
 ## Typical Workflow
 
-1. Sync and branch from dev:
+1. Sync and branch from `dev`:
 
 ```bash
 git fetch origin
@@ -51,7 +86,7 @@ git pull
 git checkout -b feature/<topic>
 ```
 
-1. Commit small logical changes and keep your branch current. Rebase a private branch, or merge
+2. Commit small logical changes and keep your branch current. Rebase a private branch, or merge
    `origin/dev` when the branch is already shared:
 
 ```bash
@@ -60,12 +95,12 @@ git rebase origin/dev
 # Shared branch alternative: git merge --no-ff origin/dev
 ```
 
-1. Open a pull request into dev.
+3. Open a pull request into `dev`.
 
-2. After review and required CI pass, squash-merge or rebase-merge into `dev` and delete the
+4. After review and required CI pass, squash-merge or rebase-merge into `dev` and delete the
    short-lived branch.
 
-3. For releases, open a pull request from dev into main.
+5. For releases, open a pull request from `dev` into `main`.
 
 ## Commit Guidance
 
@@ -79,7 +114,13 @@ git rebase origin/dev
 
 ## Validation Guidance
 
-Before opening a PR, run at least:
+While iterating, configure and build only the architecture and target relevant to your change, then
+run its focused tests. Before opening a PR that changes C++ code or headers, run both development
+gates shown in [First Contribution](#first-contribution). The development presets keep iteration
+builds faster; changes shared by RV32 and RV64 should pass both gates.
+
+Use the full release builds and integration gates for release qualification or when the change
+requires release-level validation:
 
 ```bash
 # RV64 Build and validation

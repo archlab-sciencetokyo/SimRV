@@ -3,6 +3,7 @@
  * @brief Native C++ release qualification and metadata verification utility for SimRV.
  */
 #include <array>
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -15,9 +16,12 @@
 #include <string_view>
 #include <vector>
 
+#include "simrv/util/Json.hpp"
+
 namespace {
 
 namespace fs = std::filesystem;
+using simrv::util::Json;
 
 void fail(std::string_view message) {
     std::println(std::cerr, "release-check: error: {}", message);
@@ -89,6 +93,21 @@ auto artifact_contains_version(const std::string& artifact, const std::string& v
     return false;
 }
 
+auto json_contains_string(const Json& value, std::string_view expected) -> bool {
+    if (value.is_string()) return value.get_ref<const std::string&>() == expected;
+    if (value.is_array()) {
+        return std::ranges::any_of(value, [expected](const auto& child) {
+            return json_contains_string(child, expected);
+        });
+    }
+    if (value.is_object()) {
+        return std::ranges::any_of(value.items(), [expected](const auto& item) {
+            return json_contains_string(item.value(), expected);
+        });
+    }
+    return false;
+}
+
 auto run_cmd(const std::string& cmd) -> std::pair<int, std::string> {
     std::array<char, 256> buffer{};
     std::string result;
@@ -111,8 +130,13 @@ void verify_metadata(const fs::path& root, const fs::path& manifest_override) {
         fail("missing release manifest: " + manifest_path.string());
     }
     const auto manifest = read_file_string(manifest_path);
-    if (manifest.find(R"("schema_version": 2)") == std::string::npos &&
-        manifest.find(R"("schema_version":2)") == std::string::npos) {
+    Json manifest_json;
+    try {
+        manifest_json = Json::parse(manifest);
+    } catch (const Json::parse_error& error) {
+        fail("invalid release manifest JSON: " + std::string(error.what()));
+    }
+    if (!manifest_json.is_object() || manifest_json.value("schema_version", 0) != 2) {
         fail("release manifest schema_version must be 2");
     }
 
@@ -135,11 +159,10 @@ void verify_metadata(const fs::path& root, const fs::path& manifest_override) {
     }
 
     const auto expected_tag = "v" + version;
-    if (manifest.find(std::string("\"version\": \"") + version + "\"") == std::string::npos) {
+    if (manifest_json.value("version", std::string{}) != version) {
         fail("manifest version != source version " + version);
     }
-    if (manifest.find(std::string("\"release_tag\": \"") + expected_tag + "\"") ==
-        std::string::npos) {
+    if (manifest_json.value("release_tag", std::string{}) != expected_tag) {
         fail("manifest release_tag must be " + expected_tag);
     }
 
@@ -151,12 +174,15 @@ void verify_metadata(const fs::path& root, const fs::path& manifest_override) {
     // Required artifacts check
     for (const auto& art : {"SimRV-linux-x86_64-v" + version + ".tar.gz",
                             "SimRV-linux-aarch64-v" + version + ".tar.gz",
+                            "SimRV-macos-arm64-v" + version + ".tar.gz",
+                            "SimRV-macos-x86_64-v" + version + ".tar.gz",
                             "SimRV-rpm-packages-v" + version + ".tar.gz",
                             "SimRV-deb-packages-v" + version + ".tar.gz"}) {
         if (!artifact_contains_version(art, version)) {
             fail("artifact does not match version: " + art);
         }
-        if (manifest.find(art) == std::string::npos) {
+        if (!manifest_json.contains("artifacts") || !manifest_json["artifacts"].is_array() ||
+            !json_contains_string(manifest_json["artifacts"], art)) {
             fail("manifest missing required artifact: " + art);
         }
     }
@@ -164,7 +190,8 @@ void verify_metadata(const fs::path& root, const fs::path& manifest_override) {
     // Check package support
     for (const auto& distro :
          {"Ubuntu 22.04", "Rocky Linux 10", "Fedora 44", "Ubuntu 24.04", "Debian sid"}) {
-        if (manifest.find(distro) == std::string::npos) {
+        if (!manifest_json.contains("package_support") ||
+            !json_contains_string(manifest_json["package_support"], distro)) {
             fail(std::string("manifest missing package support distribution: ") + distro);
         }
     }

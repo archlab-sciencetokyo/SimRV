@@ -162,6 +162,11 @@ jobs:
           RISCV_TESTS_DIR: ${{ steps.riscv-tests.outputs.riscv-tests-dir }}
         run: ctest --test-dir build/${{ matrix.arch }}-release --output-on-failure -L gate
 
+      - name: Run cycle-accurate ISA smoke tests
+        env:
+          RISCV_TESTS_DIR: ${{ steps.riscv-tests.outputs.riscv-tests-dir }}
+        run: ctest --test-dir build/${{ matrix.arch }}-release --output-on-failure -j"$(nproc)" -L '^ca-smoke$'
+
       - name: Run release smoke checks
         if: matrix.arch == 'rv64' && matrix.compiler == 'gcc'
         run: |
@@ -316,7 +321,7 @@ jobs:
 
       - name: Run macOS smoke and gate tests
         run: |
-          build/macos/SimRV --help
+          build/macos/simrv --help
           ctest --test-dir build/macos --output-on-failure -L gate -LE isa
 
       - name: Upload simulator binary
@@ -324,7 +329,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: simrv-macos-${{ matrix.arch }}
-          path: build/macos/SimRV
+          path: build/macos/simrv
           if-no-files-found: error
           retention-days: 7
 

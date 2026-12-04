@@ -1,4 +1,8 @@
-# Build dependencies and intermediate files
+# -----------------------------------------------------------------------------
+# Repository-wide generated files and build artifacts
+# -----------------------------------------------------------------------------
+
+# Compiled objects and language intermediates
 *.d
 *.gch
 *.lai
@@ -9,17 +13,15 @@
 *.o
 *.obj
 *.pch
-__pycache__/
 *.pyc
 *.slo
 *.smod
+__pycache__/
 
-# Libraries
+# Built libraries and executables
 *.dll
 *.dylib
 *.so
-
-# Binaries
 *.app
 *.exe
 *.out
@@ -34,75 +36,82 @@ build*
 linux-build
 linux-images/
 /images/
-CMakeUserPresets.json
-compile_commands.json
+Testing/
+Makefrag
 
-# Simulator scratch outputs
+# Generated simulator and test output
 bpred.txt
 init_virtio.txt
 trace.txt
 tracepc.txt
-*.img
-*.fd
-.simrv/
-.vscode/
-
-# Benchmark and profiling outputs
-benchmark_logs/
-perf*.data*
-
-# Generated benchmark/test outputs
-tests/act4/output/
-.bench_tmp/
-.cache/
-.venv/
-.isa_tmp/
-isa_logs/
-regression_logs/
-release-report.json
-benchmark-modes.json
-benchmark-*.json
-benchmark-*.md
-Testing/
-Makefrag
-
-# Generated documentation & sites (source Markdown remains tracked)
-docs/api/
-site/
-docs/NOTEBOOKLM_SUMMARY.md
-docs/ORIGINALITY.md
-docs/simrv_performance_optimizations.md
-docs/PAPER_COMPANION.md
 trace/
 log/
-.clangd/
+*.img
+*.fd
+tests/act4/output/
+isa_logs/
+regression_logs/
 
-# Framebuffer screenshots
-screenshot.ppm
-*.ppm
+# Generated benchmark and profiling output
+benchmark_logs/
+benchmark-*.json
+benchmark-*.md
+benchmark-modes.json
+perf*.data*
+release-report.json
 
-# Baremetal Doom build artifacts
+# Generated documentation and sites
+docs/api/
+site/
+
+# Bundled and externally built assets
 baremetal-doom/
-
-# Bundled SoundFonts
 share/soundfonts/
 
-.agents
-GEMINI.md
-
-# Syncthing
-.stignore
-.stfolder
-*.sync-conflict-*
-
-# Standalone paper repository guard
-/paper/
-
-# Local tools directory
-/tools/
-
-# Editor and OS artifacts
+# Platform and editor temporary files
 *.swp
 *.swo
 *~
 .DS_Store
+screenshot.ppm
+*.ppm
+
+# Syncthing state
+.stignore
+.stfolder
+*.sync-conflict-*
+
+# -----------------------------------------------------------------------------
+# Local-only files and machine-specific workspace state
+# -----------------------------------------------------------------------------
+
+# Per-user CMake configuration and generated compile database
+CMakeUserPresets.json
+compile_commands.json
+
+# Local simulator state, caches, virtual environments, and scratch data
+.simrv/
+.bench_tmp/
+.cache/
+.venv/
+.isa_tmp/
+
+# Workspace/editor configuration is local by default. These shared workspace
+# recommendations and settings are intentionally tracked.
+.vscode/
+!.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json
+.clangd/
+
+# Local agent and tool configuration
+.agents
+GEMINI.md
+/tools/
+
+# Local documents and standalone checkout
+docs/NOTEBOOKLM_SUMMARY.md
+docs/ORIGINALITY.md
+docs/simrv_performance_optimizations.md
+docs/PAPER_COMPANION.md
+/paper/

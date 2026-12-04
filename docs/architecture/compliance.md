@@ -55,7 +55,7 @@ preset's configured cache-line geometry remains a separate platform requirement.
 | NAPOT translation contiguity | Svnapot maps aligned 64 KiB regions through level-0 PTEs for Sv39/Sv48/Sv57; invalid N encodings fault; FDT advertises Svnapot | Svnapot alias translation and reserved-encoding tests; FDT tests |
 | Hypervisor guest-stage translation core | CPU fetch and data translation select `vsatp` in guest mode and compose VS-stage walks with G-stage translation through `hgatp`; guest VS Bare accesses and HS HLV/HLVX/HSV accesses also pass through G-stage. `HFENCE.VVMA` and `HFENCE.GVMA` invalidate local translation state. G-stage page-table reads are currently synchronous internal RAM reads, including in cycle mode | RVA23 CPU two-stage translation through `vsatp`, H virtual-memory instruction, guest-physical walker, and HFENCE decode/privilege tests |
 | Page-based memory types | Svpbmt decodes PMA/NC/IO leaf attributes and faults reserved PBMT encodings; NC/IO accesses bypass L1 data-cache paths and use coherent TileLink transfers; ordered execution and fences preserve IO and cross-attribute ordering; AMOs fault on non-PMA mappings without atomicity support; FDT advertises Svpbmt | Svpbmt PTE legality, uncached access, dirty-owner writeback, cache-bypass, non-PMA AMO-fault, and cycle-mode mixed-attribute fence-order tests |
-| Accessed/dirty tracking | Mandatory Svade behavior: guest accesses fault when a required PTE A/D bit is clear; unsupported Svadu `menvcfg.ADUE` is read-only zero; FDT advertises Svade | RVA23 CPU page-walk tests for load/store page faults, PTE preservation, and ADUE WARL behavior; FDT tests |
+| Accessed/dirty tracking | Svade faults when a required PTE A/D bit is clear. Optional Svadu controls hardware updates through `menvcfg.ADUE`; with Svadu disabled, ADUE is read-only zero | RVA23 page-walk and ADUE WARL tests; optional Svadu requires separate qualification |
 | Supervisor trap entry | Sstvecd Direct mode stores any four-byte-aligned BASE; Sstvala records required delegated fault addresses and the faulting instruction for illegal-instruction exceptions; FDT advertises both | RVA23 supervisor trap tests for Direct vector WARL behavior and delegated fault values; FDT tests |
 | TLB invalidation | Svinval (`sinval.vma`, `sfence.w.inval`, `sfence.inval.ir`) | Core semantic, RVA23 profile gates, and ACT suite |
 | Vector | RISC-V Vector 1.0 (`V`), with configurable VLEN; RVA23 minimum VLEN=128 | 2391 Chips Alliance vector tests pass at VLEN=128 and 256; current ACT vector checks remain part of the full-suite qualification |
@@ -74,10 +74,30 @@ Shvsatpa, and Shgatpa. The table above records SimRV's implementation and eviden
 requirements; the [ratified RVA23 v1.0 profile](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
 defines their normative behavior.
 
-RVA23 optional expansions are not part of the mandatory target. They include, among others,
-Sv48, Sv57, Zkr, Svadu, Sdtrig, Ssstrict, Svvptc, and Sspm on the supervisor side. In particular,
-the RVA23S64 profile does not require Ssstrict; its mandatory hypervisor and base profile
-requirements still apply.
+## Optional RVA23 extensions
+
+The ratified profile also defines optional extensions; the mandatory-only ACT configuration does
+not qualify them. The following inventory identifies evidence to examine, not a claim of full
+extension conformance. RVA23S64 includes the RVA23U64 options.
+
+| Category | Options | Current evidence or follow-up |
+| --- | --- | --- |
+| U64 localized | Zvkng, Zvksg | Vector cryptography components exist; audit aggregate dependencies and independent instruction coverage. |
+| U64 development | Zabha, Zacas, Ziccamoc, Zvbc, Zama16b | Zabha and Zacas have focused execution and gating tests; Zvbc has focused decoding and extension-gating tests. Audit AMOCAS.Q, memory atomicity and independent tests before qualifying these options. |
+| U64 expansion | Zfh, Zbc, Zicfilp, Zicfiss, Zvfh, Zfbfmin, Zvfbfmin, Zvfbfwma | Zbc has bit-manipulation tests. Zvfh arithmetic is not advertised. Audit the remaining execution paths and independent tests. |
+| S64 expansion | Sv48, Sv57, Zkr, Svadu, Sdtrig, Ssstrict, Svvptc, Sspm | Page-walk support and focused tests exist for several options; audit extension gating, privilege behavior, all execution modes and independent tests. Svadu and Sspm have CSR tests, which alone do not qualify full behavior. |
+
+The [ratified RVA23 profile](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html)
+defines these categories and requirements. Prioritize completing the existing Zabha, Zacas and
+Svadu paths and obtaining independent evidence before expanding the advertised set.
+
+Zacas needs particular attention in cycle mode: the memory stage currently implements
+compare-and-swap as separate loads and stores, including separate accesses to each half of a wide operation.
+The existing focused Zacas tests exercise instruction-fast execution. They do not establish
+atomicity against other harts or precise wide-access fault behavior in cycle mode. Instruction-mode
+SMP execution uses a machine-wide memory lock around AMOs, but that does not establish the same
+guarantees for cycle-mode interconnect transactions. Treat Zacas as requiring further
+qualification until these paths have concurrency and fault tests.
 
 `G` includes I, M, A, F, D, Zicsr, and Zifencei. The `Zb` and `V` extensions above are additional
 extensions; they are not implied by `G`. MISA contains the single-letter extension bits only and
@@ -130,8 +150,6 @@ VLEN=128 and VLEN=256, Sha's seven constituent ACT categories, and the current u
 also pass before the release is considered complete. This test evidence is not formal
 RISC-V International certification.
 
-This evidence is not formal RISC-V International certification. The table and exact mandatory
-inventory above follow the [ratified RVA23 v1.0 profile](https://docs.riscv.org/reference/rva23/v1.0/rva23-profiles.html).
 FDT advertisements describe implemented capabilities and are not themselves evidence of
 conformance.
 
