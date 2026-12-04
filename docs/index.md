@@ -45,15 +45,13 @@ Download the portable archive or native package bundle from
 [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases), then follow the
 [installation guide](user/install.md). Build from source when developing SimRV itself.
 
-### 1. Build from Source
+### 1. Host Platforms and Source Builds
 
-Linux release archives target x86-64 and AArch64, including 64-bit Raspberry Pi OS. Native macOS
-source builds are smoke-tested on macOS 26 for Apple silicon and Intel, but macOS packages are not
-published yet. VirtIO-FS directory sharing remains Linux-only. User-mode networking uses libslirp
+Release artifacts support Linux (`x86_64`, `aarch64`) and macOS (`x86_64`, `arm64`). Linux has
+RPM and DEB package bundles plus static musl archives; macOS archives include the simulator and
+companion binaries. VirtIO-FS directory sharing is Linux-only. User-mode networking uses libslirp
 on Linux and macOS. SimRV relies on POSIX terminal I/O, file-descriptor, polling, and process APIs
-that Windows does not provide natively, so a native Windows port would require substantial rework.
-WSL2 is the practical compatibility option: it runs a real Linux kernel and userland and is readily
-available on Windows.
+that Windows does not provide natively; use WSL2 to run the Linux build on Windows.
 
 SimRV requires a modern C++23 compiler (**Clang 22+** or **GCC 16+**), **CMake 3.31+**, and **Ninja**.
 

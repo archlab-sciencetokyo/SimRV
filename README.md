@@ -74,12 +74,16 @@ Browse the **[SimRV stable documentation](https://archlab-sciencetokyo.github.io
 
 ## Installation
 
-Pre-built Linux release packages (`x86_64` RPM, DEB, and portable `x86_64`/`aarch64` musl archives) are published on [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases). Follow the **[installation guide](https://archlab-sciencetokyo.github.io/SimRV/stable/user/install/)** for package installation, upgrades, and source builds.
+Pre-built Linux artifacts include RPM and DEB bundles for `x86_64` and `aarch64`, plus static musl
+archives for both architectures. macOS release archives include the simulator and companion
+binaries for `arm64` and `x86_64`. Download them from [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases)
+and follow the **[installation guide](https://archlab-sciencetokyo.github.io/SimRV/stable/user/install/)**
+for installation, upgrades, and source builds.
 
 ### Supported Host Platforms
 
-- **Linux (`x86_64` and `aarch64`)**: Full support including portable static musl archives, RPM/DEB packages, VirtIO-FS, and `libslirp` user-mode networking.
-- **macOS (`arm64` and `x86_64`)**: Source builds supported (with `libslirp` networking; VirtIO-FS is Linux-only).
+- **Linux (`x86_64` and `aarch64`)**: Native RPM/DEB packages, portable static musl archives, VirtIO-FS, and `libslirp` user-mode networking.
+- **macOS (`arm64` and `x86_64`)**: Release archives and source builds, with `libslirp` networking; VirtIO-FS is Linux-only.
 - **Windows**: Supported via **WSL2** (native Windows is not supported due to POSIX terminal and process APIs).
 
 ### Building from Source

@@ -1,38 +1,54 @@
 # Install SimRV
 
-SimRV publishes Linux x86-64 and AArch64 simulator builds. The installed `simrv` executable runs RV64
-guests and provides RV32 guest compatibility. Native RV32 builds remain a source-level validation
-target and are not distributed separately.
+SimRV provides host builds for Linux and macOS. Host architecture describes the computer running
+the simulator; guest architecture describes the RISC-V system being simulated. The installed
+`simrv` executable runs RV64 guests and provides RV32 guest compatibility. Native RV32 builds remain
+a source-level validation target and are not distributed separately.
 
-Linux release archives target x86-64 and AArch64. The AArch64 archive uses a generic ARMv8-A
-baseline and is intended for compatible 64-bit Linux systems. Native macOS source builds are
-smoke-tested on macOS 26 for Apple silicon and Intel. Release archives include the simulator and
-companion binaries for both architectures; they require Homebrew's Boost and libslirp libraries.
-VirtIO-FS directory sharing is Linux-only. User-mode networking uses libslirp on Linux and macOS.
-SimRV also uses POSIX terminal I/O, file descriptors,
-polling, and process APIs that Windows does not provide natively, so a native Windows port would
-need substantial rework. [WSL2](https://learn.microsoft.com/windows/wsl/) is the practical
-compatibility option: it runs a real Linux kernel and userland and is readily available on Windows.
+| Host | Architectures | Release artifacts |
+| --- | --- | --- |
+| Linux | `x86_64`, `aarch64` | RPM and DEB bundles, plus runtime-only static musl archives for both architectures. |
+| macOS | `arm64`, `x86_64` | Archives with the simulator and companion binaries. They require Homebrew's Boost and libslirp libraries. |
+| Windows | Use Linux builds in WSL2 | SimRV relies on POSIX terminal I/O, file descriptors, polling, and process APIs; it has no native Windows build. |
 
-Download the newest package bundle or portable archive from
+The `aarch64` Linux archive targets the generic ARMv8-A baseline. VirtIO-FS directory sharing is
+Linux-only. User-mode networking uses libslirp on Linux and macOS. See the
+[WSL2 guide](https://learn.microsoft.com/windows/wsl/) for the Linux compatibility option on
+Windows.
+
+Download the package bundle or host archive for your system from
 [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases). Beta releases are marked
 as prereleases.
 
-## Build from source on macOS
+## Install the macOS release archive
 
-Install libslirp with the platform package manager before configuring: `brew install libslirp` on
-macOS, `dnf install libslirp-devel` on Fedora, or `apt install libslirp-dev` on Debian and Ubuntu.
-
-The macOS build is validated on macOS 26 with GCC 16 on both Apple silicon and Intel. Release
-archives contain the simulator and companion tools, and require Homebrew's Boost and libslirp
-libraries at runtime. Add the extracted `bin` directory to `PATH`. The binaries are not signed or
-notarized, and CI smoke tests do not qualify every TUI feature.
-
-Install the build tools with Homebrew, then configure and build using the same compiler settings as
-the compatibility job:
+Choose the archive matching the host architecture: `arm64` for Apple silicon or `x86_64` for
+Intel. Install its runtime libraries, extract it under your home directory, and add its `bin`
+directory to `PATH`:
 
 ```bash
-brew install cmake ninja gcc
+brew install boost libslirp
+MACOS_ARCH=arm64 # use x86_64 on Intel Macs
+SIMRV_PREFIX="$HOME/.local/opt/simrv"
+mkdir -p "$SIMRV_PREFIX"
+tar -xzf "SimRV-macos-${MACOS_ARCH}-vVERSION.tar.gz" -C "$SIMRV_PREFIX"
+export PATH="$SIMRV_PREFIX/bin:$PATH"
+simrv --version
+```
+
+The binaries are not signed or notarized, so macOS may ask you to approve them before first use.
+Remove this installation with `rm -rf "$HOME/.local/opt/simrv"`.
+
+## Build from source on macOS
+
+The macOS build is validated on macOS 26 with GCC 16 across both supported host architectures.
+The source build and release archive require Homebrew's Boost and libslirp libraries. CI smoke
+tests do not qualify every TUI feature.
+
+Install the dependencies with Homebrew, then configure and build:
+
+```bash
+brew install boost libslirp cmake ninja gcc
 cmake -S . -B build/macos -G Ninja \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_C_COMPILER=gcc-16 \
@@ -44,8 +60,6 @@ cmake --build build/macos --target SimRV --parallel 2
 build/macos/simrv --help
 ```
 
-The [Build and Test workflow](https://github.com/archlab-sciencetokyo/SimRV/actions/workflows/build-and-test.yml)
-uploads separate `arm64` and `x86_64` artifacts after successful non-PR builds and smoke tests.
 Graphical guest display uses Kitty graphics when detected, then SIXEL when available; support
 depends on the terminal emulator, not just the host OS. The TUI falls back to text when neither is
 available.
@@ -53,12 +67,12 @@ available.
 ## Portable archive
 
 Portable archives contain the runtime component only and are fully statically linked against musl.
-Use the `x86_64` archive for x86-64 Linux and the `aarch64` archive for 64-bit ARM Linux; neither
+Use the `x86_64` archive for x86_64 Linux and the `aarch64` archive for 64-bit ARM Linux; neither
 needs host glibc or SimRV runtime libraries. Extract the matching archive into
 `/usr/local` while removing the archive's leading `usr/` directory:
 
 ```bash
-ARCH=aarch64 # use x86_64 on x86-64 Linux
+ARCH=aarch64 # use x86_64 on x86_64 Linux
 tar -tzf "SimRV-linux-${ARCH}-vVERSION.tar.gz"
 sudo tar -xzf "SimRV-linux-${ARCH}-vVERSION.tar.gz" \
   --strip-components=1 -C /usr/local
@@ -71,7 +85,7 @@ For a per-user install without administrator rights, extract it under `~/.local`
 
 ```bash
 mkdir -p "$HOME/.local"
-ARCH=aarch64 # use x86_64 on x86-64 Linux
+ARCH=aarch64 # use x86_64 on x86_64 Linux
 tar -xzf "SimRV-linux-${ARCH}-vVERSION.tar.gz" \
   --strip-components=1 -C "$HOME/.local"
 "$HOME/.local/bin/simrv" --version
@@ -85,12 +99,14 @@ archive at the same prefix. Use a native package when managed upgrades and remov
 
 ## Fedora and RPM systems
 
-The RPM bundle contains a standard repository index and five packages. For a normal simulator
-installation, install only the runtime package:
+The RPM bundle contains repository metadata and four package types for each supported Linux host
+architecture. Select the package matching the current host. For a normal simulator installation,
+install only the runtime package:
 
 ```bash
 mkdir simrv-rpm && tar -xzf SimRV-rpm-packages-vVERSION.tar.gz -C simrv-rpm
-sudo dnf install ./simrv-rpm/simrv-[0-9]*.rpm
+RPM_ARCH="$(rpm --eval '%{_arch}')"
+sudo dnf install ./simrv-rpm/simrv-[0-9]*."$RPM_ARCH".rpm
 simrv --version
 ```
 
@@ -105,7 +121,9 @@ installing the corresponding packages from a newer bundle. Remove them with
 To install the runtime and SDK together from the downloaded bundle:
 
 ```bash
-sudo dnf install ./simrv-rpm/simrv-[0-9]*.rpm ./simrv-rpm/simrv-devel-[0-9]*.rpm
+RPM_ARCH="$(rpm --eval '%{_arch}')"
+sudo dnf install ./simrv-rpm/simrv-[0-9]*."$RPM_ARCH".rpm \
+  ./simrv-rpm/simrv-devel-[0-9]*."$RPM_ARCH".rpm
 ```
 
 ## Debian and Ubuntu
@@ -115,7 +133,8 @@ host-library dependencies are resolved normally:
 
 ```bash
 mkdir simrv-deb && tar -xzf SimRV-deb-packages-vVERSION.tar.gz -C simrv-deb
-sudo apt install ./simrv-deb/simrv_*_amd64.deb
+DEB_ARCH="$(dpkg --print-architecture)"
+sudo apt install ./simrv-deb/simrv_*_"$DEB_ARCH".deb
 simrv --version
 ```
 
@@ -128,7 +147,9 @@ Upgrade from a newer bundle or remove packages with
 To install the runtime and SDK together from the downloaded bundle:
 
 ```bash
-sudo apt install ./simrv-deb/simrv_*_amd64.deb ./simrv-deb/simrv-devel_*_amd64.deb
+DEB_ARCH="$(dpkg --print-architecture)"
+sudo apt install ./simrv-deb/simrv_*_"$DEB_ARCH".deb \
+  ./simrv-deb/simrv-devel_*_"$DEB_ARCH".deb
 ```
 
 ## C++ development package
@@ -156,7 +177,7 @@ headers, library, or CMake package and cannot serve as an SDK.
 
 ## Supported Linux distributions
 
-Native RPM and DEB packages are built for x86-64 and AArch64, with package installation and removal
+Native RPM and DEB packages are built for `x86_64` and `aarch64`, with package installation and removal
 checked in release CI. Portable TGZ archives are published for both Linux architectures:
 
 !!! info "Choose an install format"
@@ -166,9 +187,9 @@ checked in release CI. Portable TGZ archives are published for both Linux archit
 
 | Package | Tested distributions | Notes |
 | --- | --- | --- |
-| RPM | Rocky Linux 10 and Fedora 44 | x86-64 and AArch64 packages, built against the RHEL 10 glibc baseline; the simulator statically links its C++ runtime. |
-| DEB | Ubuntu 24.04 and Debian sid | amd64 and arm64 packages, built against Ubuntu 24.04; the simulator statically links its C++ runtime. |
-| Static TGZ | Fedora 40, Ubuntu 22.04/24.04, Debian 12/13, and newer x86-64 or AArch64 Linux | Does not require glibc, libstdc++, or TOML runtime packages. |
+| RPM | Rocky Linux 10 and Fedora 44 | `x86_64` and `aarch64` packages, built against the RHEL 10 glibc baseline; the simulator statically links its C++ runtime. |
+| DEB | Ubuntu 24.04 and Debian sid | `amd64` and `arm64` packages, built against Ubuntu 24.04; the simulator statically links its C++ runtime. |
+| Static TGZ | Fedora 40, Ubuntu 22.04/24.04, Debian 12/13, and newer Linux systems | `x86_64` and `aarch64` archives; no glibc, libstdc++, or TOML runtime packages required. |
 
 The native packages are tested rather than promised for every derivative. Use the static TGZ when a
 distribution is outside this matrix or when package-manager integration is unavailable.
@@ -177,7 +198,7 @@ distribution is outside this matrix or when package-manager integration is unava
 
 | Package | Included content | Compatibility notes |
 | --- | --- | --- |
-| `simrv` | Simulator, CPU model configs, user docs, example assembly/source, and classroom mission files | x86-64 or AArch64 Linux host; RV64 guests and RV32 guest compatibility |
+| `simrv` | Simulator, CPU model configs, user docs, example assembly/source, and classroom mission files | `x86_64` or `aarch64` Linux host; RV64 guests and RV32 guest compatibility |
 | `simrv-devel` | Public C++ headers, static runtime library, and `SimRV::runtime` CMake package | Optional native SDK; C++23 compiler and host-compatible C++ standard library |
 | `simrv-tools` | CPU configuration wizard, RTL parity, benchmarking, and optional Linux/Buildroot image builder with its templates and profiles | Standalone utilities; image building requires Linux host build dependencies, and RTL parity also needs the selected external RTL/toolchain environment |
 | `simrv-tests` | Architectural compliance test drivers (ACT4 and Vector test runners) | Standalone test execution drivers; requires separately prepared test suites |
