@@ -189,10 +189,10 @@ checked in release CI. Portable TGZ archives are published for both Linux archit
 | --- | --- | --- |
 | RPM | Rocky Linux 10 and Fedora 44 | `x86_64` and `aarch64` packages, built against the RHEL 10 glibc baseline; the simulator statically links its C++ runtime. |
 | DEB | Ubuntu 24.04 and Debian sid | `amd64` and `arm64` packages, built against Ubuntu 24.04; the simulator statically links its C++ runtime. |
-| Static TGZ | Fedora 40, Ubuntu 22.04/24.04, Debian 12/13, and newer Linux systems | `x86_64` and `aarch64` archives; no glibc, libstdc++, or TOML runtime packages required. |
+| Static TGZ | Fedora 40, Ubuntu 22.04/24.04, and Debian 12/13 | `x86_64` and `aarch64` archives; no glibc, libstdc++, or TOML runtime packages required. |
 
-The native packages are tested rather than promised for every derivative. Use the static TGZ when a
-distribution is outside this matrix or when package-manager integration is unavailable.
+This table lists the distributions exercised in release CI; unlisted distributions are not covered
+by that compatibility testing. Validate the archive on an unlisted host before deployment.
 
 ## What the packages include
 
