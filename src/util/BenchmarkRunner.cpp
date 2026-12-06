@@ -33,6 +33,7 @@
 #include "simrv/core/Logger.hpp"
 #include "simrv/core/Machine.hpp"
 #include "simrv/core/TelemetrySink.hpp"
+#include "simrv/core/Tracer.hpp"
 #include "simrv/third_party/nanobench.h"
 #include "simrv/util/FormatUtil.hpp"
 
