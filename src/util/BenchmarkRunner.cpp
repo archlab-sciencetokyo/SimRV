@@ -316,6 +316,7 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
     out << "  \"execution_mode\": \"" << report.execution_mode << "\",\n";
     out << "  \"warmup_runs\": " << report.warmups << ",\n";
     out << "  \"measured_runs\": " << report.runs << ",\n";
+    out << "  \"timestamp\": \"" << simrv::util::utc_timestamp() << "\",\n";
     out << "  \"simrv\": {\n";
     out << "    \"wall_time_ms\": {\n";
     out << "      \"mean\": " << report.wall_time_ms_stats.mean << ",\n";
