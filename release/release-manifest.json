@@ -1,8 +1,8 @@
 {
   "$schema": "schemas/release-manifest.schema.json",
   "schema_version": 2,
-  "version": "3.0.0",
-  "release_tag": "v3.0.0",
+  "version": "3.1.0-beta.1",
+  "release_tag": "v3.1.0-beta.1",
   "host_support": {
     "os": ["Linux", "macOS"],
     "architectures": ["x86_64", "aarch64", "arm64"],
@@ -199,11 +199,11 @@
     ]
   },
   "artifacts": [
-    "SimRV-linux-x86_64-v3.0.0.tar.gz",
-    "SimRV-linux-aarch64-v3.0.0.tar.gz",
-    "SimRV-rpm-packages-v3.0.0.tar.gz",
-    "SimRV-deb-packages-v3.0.0.tar.gz",
-    "SimRV-macos-arm64-v3.0.0.tar.gz",
-    "SimRV-macos-x86_64-v3.0.0.tar.gz"
+    "SimRV-linux-x86_64-v3.1.0-beta.1.tar.gz",
+    "SimRV-linux-aarch64-v3.1.0-beta.1.tar.gz",
+    "SimRV-rpm-packages-v3.1.0-beta.1.tar.gz",
+    "SimRV-deb-packages-v3.1.0-beta.1.tar.gz",
+    "SimRV-macos-arm64-v3.1.0-beta.1.tar.gz",
+    "SimRV-macos-x86_64-v3.1.0-beta.1.tar.gz"
   ]
 }
