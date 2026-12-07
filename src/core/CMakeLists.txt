@@ -5,6 +5,7 @@ simrv_add_component(simrv-foundation
   ../util/FdtGenerator.cpp
   ../util/FdtPatcher.cpp
   ../util/SoCManifest.cpp
+  ../util/Timestamp.cpp
 )
 add_library(simrv::foundation ALIAS simrv-foundation)
 

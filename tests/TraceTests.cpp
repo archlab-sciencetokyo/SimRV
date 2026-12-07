@@ -35,6 +35,7 @@
 #include "simrv/pipeline/PipelineContext.hpp"
 #include "simrv/rtl/ParityTarget.hpp"
 #include "simrv/util/Sha256.hpp"
+#include "simrv/util/Timestamp.hpp"
 
 namespace {
 using simrv::core::ExecutionEngine;
@@ -1100,6 +1101,19 @@ void test_sha256_multiblock_vector() {
     if (simrv::util::sha256(input) != expected) std::abort();
 }
 
+void test_utc_timestamp_format() {
+    const auto timestamp = simrv::util::utc_timestamp();
+    constexpr std::string_view pattern = "####-##-##T##:##:##.###Z";
+    if (timestamp.size() != 24) std::abort();
+    for (size_t i = 0; i < timestamp.size(); ++i) {
+        if (pattern[i] == '#') {
+            if (timestamp[i] < '0' || timestamp[i] > '9') std::abort();
+        } else if (timestamp[i] != pattern[i]) {
+            std::abort();
+        }
+    }
+}
+
 void test_cycle_accurate_pipeline_stall_events() {
     const auto path = trace_path("pipeline-stalls");
     simrv::core::MachineConfig config;
@@ -1245,6 +1259,7 @@ int main(int argc, char** argv) {
     test_cycle_accurate_pipeline_stall_events();
     test_dma_schedule_and_completion_events();
     test_sha256_multiblock_vector();
+    test_utc_timestamp_format();
     for (const auto& index_path : g_retirement_indexes) std::filesystem::remove(index_path);
     return 0;
 }

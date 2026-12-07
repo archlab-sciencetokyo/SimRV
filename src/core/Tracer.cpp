@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -51,6 +50,7 @@
 #include "simrv/pipeline/PipelineConfig.hpp"
 #include "simrv/util/FormatUtil.hpp"
 #include "simrv/util/Sha256.hpp"
+#include "simrv/util/Timestamp.hpp"
 #include "simrv/xlen/Constants.hpp"
 #include "simrv/xlen/Helpers.hpp"
 #include "simrv/xlen/IdentifierTypes.hpp"
@@ -271,18 +271,6 @@ void append_retirement_record(RetirementRecordBuilder& record, const CPU& cpu,
     record.append("\",\"privilege\":");
     record.append_decimal(std::to_underlying(state.priv));
     record.push_back('}');
-}
-
-auto trace_timestamp() -> std::string {
-    const auto now = std::chrono::system_clock::now();
-    const auto millis =
-        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()) % 1000;
-    const auto time = std::chrono::system_clock::to_time_t(now);
-    std::tm utc{};
-    gmtime_r(&time, &utc);
-    return std::format("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z", utc.tm_year + 1900,
-                       utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min, utc.tm_sec,
-                       millis.count());
 }
 
 auto privilege_mode(simrv::xlen::PrivilegeLevel privilege) noexcept -> std::string_view {
@@ -513,7 +501,7 @@ void Tracer::init_architecture_trace(const std::string& path) {
     std::filesystem::create_directories(trace_directory, ec);
     if (ec) return;
     trace_metadata_path_ = trace_directory / "metadata.json";
-    trace_started_at_ = trace_timestamp();
+    trace_started_at_ = simrv::util::utc_timestamp();
     trace_vlen_ = machine_.isa_config().vlen;
     trace_harts_ = machine_.num_harts();
     trace_isa_ = simrv::debug::spike_isa_string(machine_.primary_hart().state().misa);
@@ -692,28 +680,28 @@ void Tracer::init_architecture_trace(const std::string& path) {
                      "{{\"schema_version\":2,\"event\":\"header\","
                      "\"timestamp\":\"{}\",\"cycle\":0,\"hart\":0,"
                      "\"mode\":\"M\",\"payload\":{{\"stream\":\"calls\"}}}}",
-                     trace_timestamp());
+                     simrv::util::utc_timestamp());
     }
     if (fp_devices.is_open()) {
         std::println(fp_devices,
                      "{{\"schema_version\":2,\"event\":\"header\","
                      "\"timestamp\":\"{}\",\"cycle\":0,\"hart\":0,"
                      "\"mode\":\"M\",\"payload\":{{\"stream\":\"devices\"}}}}",
-                     trace_timestamp());
+                     simrv::util::utc_timestamp());
     }
     if (fp_interrupts.is_open()) {
         std::println(fp_interrupts,
                      "{{\"schema_version\":2,\"event\":\"header\","
                      "\"timestamp\":\"{}\",\"cycle\":0,\"hart\":0,"
                      "\"mode\":\"M\",\"payload\":{{\"stream\":\"interrupts\"}}}}",
-                     trace_timestamp());
+                     simrv::util::utc_timestamp());
     }
     if (fp_bus.is_open()) {
         std::println(fp_bus,
                      "{{\"schema_version\":2,\"event\":\"header\","
                      "\"timestamp\":\"{}\",\"cycle\":0,\"hart\":0,"
                      "\"mode\":\"M\",\"payload\":{{\"stream\":\"bus\"}}}}",
-                     trace_timestamp());
+                     simrv::util::utc_timestamp());
     }
     if (fp_memory.is_open()) {
         std::println(
@@ -722,7 +710,7 @@ void Tracer::init_architecture_trace(const std::string& path) {
             "\"timestamp\":\"{}\",\"cycle\":0,\"hart\":0,"
             "\"mode\":\"M\",\"payload\":{{\"stream\":\"memory\","
             "\"semantics\":\"retired scalar data accesses and precise synchronous faults\"}}}}",
-            trace_timestamp());
+            simrv::util::utc_timestamp());
     }
     write_trace_metadata(false);
 }
@@ -814,10 +802,11 @@ void Tracer::log_architectural_trap_entry(const CPU& cpu, simrv::xlen::TrapCause
                  "\"epc\":\"0x{:x}\",\"tval_register\":\"{}\","
                  "\"tval\":\"0x{:x}\","
                  "\"source_mode\":\"{}\",\"nesting_depth\":{}}}}}",
-                 trace_timestamp(), cpu.clint_mmio.mcycle, static_cast<unsigned>(state.mhartid),
-                 static_cast<uint64_t>(state.pc.raw()), event_function_field(machine_, state.pc),
-                 privilege_mode(state.priv), static_cast<uint64_t>(trap_exception_code(cause)),
-                 static_cast<uint64_t>(cause), trap_cause_name(cause),
+                 simrv::util::utc_timestamp(), cpu.clint_mmio.mcycle,
+                 static_cast<unsigned>(state.mhartid), static_cast<uint64_t>(state.pc.raw()),
+                 event_function_field(machine_, state.pc), privilege_mode(state.priv),
+                 static_cast<uint64_t>(trap_exception_code(cause)), static_cast<uint64_t>(cause),
+                 trap_cause_name(cause),
                  state.priv == simrv::xlen::PrivilegeLevel::Supervisor ? "scause" : "mcause",
                  state.priv == simrv::xlen::PrivilegeLevel::Supervisor ? "sepc" : "mepc",
                  static_cast<uint64_t>(epc.raw()),
@@ -841,8 +830,9 @@ void Tracer::log_interrupt_signal(const CPU& cpu, simrv::xlen::TrapCause cause, 
                  "\"timestamp\":\"{}\",\"cycle\":{},\"hart\":{},"
                  "\"mode\":\"{}\",\"component\":\"{}\",\"payload\":{{"
                  "\"cause\":{},\"cause_name\":\"{}\",\"asserted\":{}}}}}",
-                 asserted ? "asserted" : "deasserted", trace_timestamp(), cpu.clint_mmio.mcycle,
-                 static_cast<unsigned>(state.mhartid), privilege_mode(state.priv), source,
+                 asserted ? "asserted" : "deasserted", simrv::util::utc_timestamp(),
+                 cpu.clint_mmio.mcycle, static_cast<unsigned>(state.mhartid),
+                 privilege_mode(state.priv), source,
                  static_cast<uint64_t>(trap_exception_code(cause)), trap_cause_name(cause),
                  asserted ? "true" : "false");
 }
@@ -872,8 +862,8 @@ void Tracer::log_mmio(simrv::xlen::HartId hart, std::string_view dev_name,
                      "\"address\":\"0x{:x}\",\"value\":\"0x{:x}\","
                      "\"width\":{},\"access\":\"{}\",\"faulted\":{},"
                      "\"latency_cycles\":null}}}}",
-                     mapped ? "mmio" : "unmapped", is_write ? "write" : "read", trace_timestamp(),
-                     cycle, static_cast<unsigned>(hart.raw()),
+                     mapped ? "mmio" : "unmapped", is_write ? "write" : "read",
+                     simrv::util::utc_timestamp(), cycle, static_cast<unsigned>(hart.raw()),
                      static_cast<uint64_t>(cpu.active_context().cpc.raw()),
                      event_function_field(machine_, cpu.active_context().cpc),
                      privilege_mode(cpu.state().priv), dev_name, static_cast<uint64_t>(addr.raw()),
@@ -971,8 +961,8 @@ void Tracer::log_dma_transfer(const simrv::memory::DmaTransferTrace& transfer) {
                  "\"cycle\":{},\"component\":{},\"payload\":{{"
                  "\"transfer_id\":{},\"byte_count\":{},\"request_cycle\":{},"
                  "\"start_cycle\":{},\"completion_cycle\":{},\"latency_cycles\":{}}}}}",
-                 event, trace_timestamp(), cycle, json_quote(transfer.component), transfer.id,
-                 transfer.byte_count, transfer.request_cycle, transfer.start_cycle,
+                 event, simrv::util::utc_timestamp(), cycle, json_quote(transfer.component),
+                 transfer.id, transfer.byte_count, transfer.request_cycle, transfer.start_cycle,
                  transfer.completion_cycle, transfer.completion_cycle - transfer.start_cycle);
 }
 
@@ -1010,7 +1000,7 @@ void Tracer::log_trap(simrv::xlen::Counter mtime, simrv::xlen::Counter cycle,
                      "\"pc\":\"0x{:x}\"{},\"mode\":\"{}\",\"payload\":{{\"cause\":{},"
                      "\"cause_name\":\"{}\",\"pc\":\"0x{:x}\","
                      "\"tval\":\"0x{:x}\",\"privilege\":{}}}}}",
-                     trace_timestamp(), cycle, static_cast<unsigned>(state.mhartid),
+                     simrv::util::utc_timestamp(), cycle, static_cast<unsigned>(state.mhartid),
                      static_cast<uint64_t>(trap_pc.raw()), event_function_field(machine_, trap_pc),
                      privilege_mode(priv), static_cast<uint64_t>(cause), trap_cause_name(cause),
                      static_cast<uint64_t>(trap_pc.raw()), static_cast<uint64_t>(tval),
@@ -1130,10 +1120,11 @@ void Tracer::log_sbi(simrv::xlen::Counter mtime, simrv::xlen::Counter cycle, uns
                      "\"extension\":\"0x{:x}\",\"function\":\"0x{:x}\","
                      "\"a0\":\"0x{:x}\",\"a1\":\"0x{:x}\","
                      "\"pc\":\"0x{:x}\"}}}}",
-                     trace_timestamp(), cycle, hart.raw(), static_cast<uint64_t>(pc.raw()),
-                     event_function_field(machine_, pc), cause, static_cast<uint64_t>(ext_id),
-                     static_cast<uint64_t>(func_id), static_cast<uint64_t>(a0),
-                     static_cast<uint64_t>(a1), static_cast<uint64_t>(pc.raw()));
+                     simrv::util::utc_timestamp(), cycle, hart.raw(),
+                     static_cast<uint64_t>(pc.raw()), event_function_field(machine_, pc), cause,
+                     static_cast<uint64_t>(ext_id), static_cast<uint64_t>(func_id),
+                     static_cast<uint64_t>(a0), static_cast<uint64_t>(a1),
+                     static_cast<uint64_t>(pc.raw()));
     }
 }
 
@@ -1397,7 +1388,7 @@ void Tracer::log_architecture_retirement(const CPU& cpu,
                              "\"pc\":\"0x{:x}\"{},\"mode\":\"{}\",\"payload\":{{"
                              "\"cause\":{},\"epc\":\"0x{:x}\","
                              "\"target_pc\":\"0x{:x}\",\"nesting_depth\":{}}}}}",
-                             trace_timestamp(), cpu.clint_mmio.mcycle,
+                             simrv::util::utc_timestamp(), cpu.clint_mmio.mcycle,
                              static_cast<unsigned>(state.mhartid),
                              static_cast<uint64_t>(retiring_context.cpc.raw()),
                              event_function_field(machine_, retiring_context.cpc),
@@ -1422,7 +1413,7 @@ void Tracer::log_architecture_retirement(const CPU& cpu,
                          "\"pc\":\"0x{:x}\"{},\"mode\":\"{}\",\"payload\":{{"
                          "\"source_pc\":\"0x{:x}\",\"target_pc\":\"0x{:x}\","
                          "\"return_pc\":\"0x{:x}\",\"call_depth\":{}}}}}",
-                         trace_timestamp(), cpu.clint_mmio.mcycle,
+                         simrv::util::utc_timestamp(), cpu.clint_mmio.mcycle,
                          static_cast<unsigned>(state.mhartid), static_cast<uint64_t>(source_pc),
                          event_function_field(machine_, retiring_context.cpc),
                          privilege_mode(state.priv), static_cast<uint64_t>(source_pc),
@@ -1438,7 +1429,7 @@ void Tracer::log_architecture_retirement(const CPU& cpu,
                          "\"pc\":\"0x{:x}\"{},\"mode\":\"{}\",\"payload\":{{"
                          "\"source_pc\":\"0x{:x}\",\"target_pc\":\"0x{:x}\","
                          "\"call_depth\":{}}}}}",
-                         trace_timestamp(), cpu.clint_mmio.mcycle,
+                         simrv::util::utc_timestamp(), cpu.clint_mmio.mcycle,
                          static_cast<unsigned>(state.mhartid), static_cast<uint64_t>(source_pc),
                          event_function_field(machine_, retiring_context.cpc),
                          privilege_mode(state.priv), static_cast<uint64_t>(source_pc),
@@ -1500,7 +1491,8 @@ void Tracer::write_trace_metadata(bool completed) {
         trace_guest_elf_.empty() ? "null" : json_quote(trace_guest_elf_),
         trace_guest_elf_sha256_.empty() ? "null" : json_quote(trace_guest_elf_sha256_),
         json_quote(trace_configuration_sha256_), json_string_array(trace_command_line_), host,
-        json_quote(trace_started_at_), completed ? json_quote(trace_timestamp()) : "null");
+        json_quote(trace_started_at_),
+        completed ? json_quote(simrv::util::utc_timestamp()) : "null");
 }
 
 void Tracer::write_instruction_mix_report() {

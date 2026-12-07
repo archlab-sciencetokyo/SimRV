@@ -9,9 +9,45 @@
 #include <utility>
 
 #include "TestHelper.hpp"
+#include "simrv/core/BuildInfo.hpp"
 #include "simrv/util/BenchmarkRunner.hpp"
 
 namespace {
+
+auto has_string_member(std::string_view json, std::size_t object_start, std::size_t object_end,
+                       std::string_view name, std::string_view expected) -> bool {
+    if (object_start == std::string_view::npos || object_start >= object_end ||
+        object_end > json.size()) {
+        return false;
+    }
+
+    const std::string key = "\"" + std::string{name} + "\"";
+    auto member = json.find(key, object_start);
+    while (member != std::string_view::npos && member < object_end) {
+        const auto colon = json.find_first_not_of(" \t\r\n", member + key.size());
+        if (colon == std::string_view::npos || colon >= object_end || json[colon] != ':') {
+            member = json.find(key, member + key.size());
+            continue;
+        }
+
+        const auto value_start = json.find_first_not_of(" \t\r\n", colon + 1);
+        if (value_start == std::string_view::npos || value_start >= object_end ||
+            json[value_start] != '"') {
+            return false;
+        }
+
+        const auto value_content = value_start + 1;
+        const auto value_end = value_content + expected.size();
+        if (value_end >= object_end || json[value_end] != '"' ||
+            json.substr(value_content, expected.size()) != expected) {
+            return false;
+        }
+        const auto member_end = json.find_first_not_of(" \t\r\n", value_end + 1);
+        return member_end != std::string_view::npos && member_end < object_end &&
+               (json[member_end] == ',' || json[member_end] == '}');
+    }
+    return false;
+}
 
 auto has_numeric_member(std::string_view json, std::size_t object_start, std::size_t object_end,
                         std::string_view name) -> bool {
@@ -69,6 +105,10 @@ void check_cache_json(bool cycle_accurate, const std::filesystem::path& elf,
 
     // Check cache metric availability.
     const std::string_view json_view{json};
+    TEST_CHECK(has_string_member(json_view, 0, json_view.size(), "simrv_version",
+                                 simrv::buildinfo::kVersion));
+    TEST_CHECK(
+        has_string_member(json_view, 0, json_view.size(), "git_sha", simrv::buildinfo::kGitSha));
     const auto cache_header_end =
         cache_pos != std::string::npos && icache_pos != std::string::npos
             ? icache_pos

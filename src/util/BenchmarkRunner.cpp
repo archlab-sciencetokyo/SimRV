@@ -28,6 +28,7 @@
 #include <string_view>
 #include <vector>
 
+#include "simrv/core/BuildInfo.hpp"
 #include "simrv/core/Cpu.hpp"
 #include "simrv/core/ExitCode.hpp"
 #include "simrv/core/Logger.hpp"
@@ -35,6 +36,7 @@
 #include "simrv/core/TelemetrySink.hpp"
 #include "simrv/third_party/nanobench.h"
 #include "simrv/util/FormatUtil.hpp"
+#include "simrv/util/Timestamp.hpp"
 
 namespace simrv::util {
 
@@ -307,11 +309,14 @@ auto write_json(const BenchmarkReport& report, const std::string& path,
     if (!out) return false;
 
     out << "{\n";
-    out << "  \"schema_version\": 1,\n";
+    out << "  \"schema_version\": 2,\n";
+    out << "  \"simrv_version\": \"" << simrv::buildinfo::kVersion << "\",\n";
+    out << "  \"git_sha\": \"" << simrv::buildinfo::kGitSha << "\",\n";
     out << "  \"elf\": \"" << report.elf_path << "\",\n";
     out << "  \"execution_mode\": \"" << report.execution_mode << "\",\n";
     out << "  \"warmup_runs\": " << report.warmups << ",\n";
     out << "  \"measured_runs\": " << report.runs << ",\n";
+    out << "  \"timestamp\": \"" << simrv::util::utc_timestamp() << "\",\n";
     out << "  \"simrv\": {\n";
     out << "    \"wall_time_ms\": {\n";
     out << "      \"mean\": " << report.wall_time_ms_stats.mean << ",\n";
