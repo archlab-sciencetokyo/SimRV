@@ -1,2 +1,2 @@
-zensical==0.1.4
+zensical==0.1.5
 pymdown-extensions==13.1.2
