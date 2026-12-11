@@ -318,6 +318,7 @@ class Tui : public core::ITelemetrySink, public core::IConsoleSink {
     void refresh_mission_layout_notice();
     void sync_workbench_slots();
     [[nodiscard]] auto total_snapshot_instruction_count() const -> uint64_t;
+    [[nodiscard]] auto total_snapshot_cycle_count() const -> uint64_t;
     struct TraceRecord {
         simrv::xlen::VirtAddr pc{};
         simrv::isa::Opcode opcode{};
@@ -439,7 +440,10 @@ class Tui : public core::ITelemetrySink, public core::IConsoleSink {
     int click_count_ = 0;
     std::chrono::steady_clock::time_point last_speed_update_{std::chrono::steady_clock::now()};
     uint64_t last_icount_ = 0;
+    uint64_t last_ccount_ = 0;
     uint64_t speed_ips_ = 0;
+    uint64_t speed_cps_ = 0;
+    double interval_cpi_ = 0.0;
     uint64_t kips_ = 0;
     uint64_t max_kips_ = 0;
     std::vector<uint64_t> kips_history_;

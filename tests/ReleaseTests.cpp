@@ -98,12 +98,17 @@ int main() {
 
         expect(manifest.find(std::string("\"version\": \"") + source_ver + "\"") !=
                std::string::npos);
-        expect(manifest.find(R"("architectures": ["x86_64", "aarch64"])") != std::string::npos);
+        expect(manifest.find(R"("architectures": ["x86_64", "aarch64", "arm64"])") !=
+               std::string::npos);
 
         // Check required artifacts
         expect(manifest.find(std::string("SimRV-linux-x86_64-v") + source_ver + ".tar.gz") !=
                std::string::npos);
         expect(manifest.find(std::string("SimRV-linux-aarch64-v") + source_ver + ".tar.gz") !=
+               std::string::npos);
+        expect(manifest.find(std::string("SimRV-macos-arm64-v") + source_ver + ".tar.gz") !=
+               std::string::npos);
+        expect(manifest.find(std::string("SimRV-macos-x86_64-v") + source_ver + ".tar.gz") !=
                std::string::npos);
         expect(manifest.find(std::string("SimRV-rpm-packages-v") + source_ver + ".tar.gz") !=
                std::string::npos);
@@ -167,6 +172,14 @@ int main() {
         expect(release_wf.find("SimRV-rpm-packages-v${VERSION}.tar.gz") != std::string::npos);
         expect(release_wf.find("SimRV-deb-packages-v${VERSION}.tar.gz") != std::string::npos);
         expect(release_wf.find("SimRV-linux-aarch64-v${VERSION}.tar.gz") != std::string::npos);
+        expect(release_wf.find("SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}") !=
+               std::string::npos);
+        expect(release_wf.find("RPM packages (${{ matrix.arch }})") != std::string::npos);
+        expect(release_wf.find("DEB packages (${{ matrix.arch }})") != std::string::npos);
+        expect(release_wf.find("simrv-tools simrv-tests") != std::string::npos);
+        expect(release_wf.find("Companion package removal left $path behind") !=
+               std::string::npos);
+        expect(release_wf.find("simrv-linux-builder-post-build") != std::string::npos);
         expect(release_wf.find("runner: ubuntu-24.04-arm") != std::string::npos);
         expect(release_wf.find("Guest architecture (${{ matrix.arch }})") != std::string::npos);
         expect(release_wf.find("Portable Linux archive (${{ matrix.arch }})") != std::string::npos);
@@ -188,6 +201,15 @@ int main() {
         expect(ci_wf.find("name: Build and Test") != std::string::npos);
         expect(ci_wf.find("runner: macos-26") != std::string::npos);
         expect(ci_wf.find("runner: macos-26-intel") != std::string::npos);
+    };
+
+    "vector_runner_output_contract"_test = [&] {
+        const auto vector_runner = read_file_string(root / "src/tools/VectorRunner.cpp");
+        expect(vector_runner.find("--report <PATH>") != std::string::npos);
+        expect(vector_runner.find("timestamp_utc") != std::string::npos);
+        expect(vector_runner.find("git_branch") != std::string::npos);
+        expect(vector_runner.find("simrv-vector-tests {}") != std::string::npos);
+        expect(vector_runner.find("Unknown or incomplete option") != std::string::npos);
     };
 
     "cmake_presets_native_release"_test = [&] {
@@ -217,6 +239,8 @@ int main() {
 
         const std::string ga_version = "3.0.0";
         expect(artifact_contains_version("SimRV-linux-x86_64-v3.0.0.tar.gz", ga_version));
+        expect(artifact_contains_version("SimRV-macos-arm64-v3.0.0.tar.gz", ga_version));
+        expect(artifact_contains_version("SimRV-macos-x86_64-v3.0.0.tar.gz", ga_version));
         expect(artifact_contains_version("simrv_3.0.0_amd64.deb", ga_version));
         expect(artifact_contains_version("simrv-3.0.0-1.x86_64.rpm", ga_version));
         expect(!artifact_contains_version("SimRV-v3.0.0-rc.20.tar.gz", ga_version));

@@ -362,6 +362,8 @@ void Tui::set_paused(bool p) {
             last_runtime_tick_ = std::chrono::steady_clock::now();
             last_speed_update_ = std::chrono::steady_clock::now();
             last_icount_ = total_snapshot_instruction_count();
+            last_ccount_ =
+                machine_.runtime_profile.is_cycle_mode() ? total_snapshot_cycle_count() : 0;
             machine_.resume();
         } else {
             if (last_runtime_tick_ != std::chrono::steady_clock::time_point{}) {
@@ -750,6 +752,14 @@ auto Tui::total_snapshot_instruction_count() const -> uint64_t {
     return total;
 }
 
+auto Tui::total_snapshot_cycle_count() const -> uint64_t {
+    uint64_t total = 0;
+    for (size_t hart = 0; hart < machine_.num_harts(); ++hart) {
+        total += machine_.tui_execution_snapshot(hart).cycle_count;
+    }
+    return total;
+}
+
 void Tui::start_ui_thread() {
     if (ui_running_.load(std::memory_order_relaxed)) {
         return;
@@ -855,6 +865,7 @@ void Tui::print_log(const simrv::log::LogRecord& rec) {
 
 void Tui::render_update_speed(std::chrono::steady_clock::time_point now) {
     const uint64_t current_icount = total_snapshot_instruction_count();
+    const bool cycle_mode = machine_.runtime_profile.is_cycle_mode();
     if (!is_paused()) {
         if (last_runtime_tick_ != std::chrono::steady_clock::time_point{}) {
             runtime_duration_ +=
@@ -864,15 +875,23 @@ void Tui::render_update_speed(std::chrono::steady_clock::time_point now) {
         auto diff =
             std::chrono::duration_cast<std::chrono::milliseconds>(now - last_speed_update_).count();
         if (diff >= 50) {
+            const uint64_t current_ccount = cycle_mode ? total_snapshot_cycle_count() : 0;
             uint64_t insns_since_last =
                 current_icount >= last_icount_ ? current_icount - last_icount_ : 0;
+            uint64_t cycles_since_last =
+                current_ccount >= last_ccount_ ? current_ccount - last_ccount_ : 0;
             if (diff > 0) {
                 speed_ips_ = (insns_since_last * 1000ULL) / static_cast<uint64_t>(diff);
+                speed_cps_ = (cycles_since_last * 1000ULL) / static_cast<uint64_t>(diff);
+                interval_cpi_ = insns_since_last == 0 ? 0.0
+                                                      : static_cast<double>(cycles_since_last) /
+                                                            static_cast<double>(insns_since_last);
                 kips_ = speed_ips_ / 1000;
                 if (kips_ > max_kips_) max_kips_ = kips_;
                 kips_history_.push_back(kips_);
                 if (kips_history_.size() > 60) kips_history_.erase(kips_history_.begin());
                 last_icount_ = current_icount;
+                last_ccount_ = current_ccount;
                 last_speed_update_ = now;
             }
         }
@@ -883,30 +902,51 @@ void Tui::render_update_speed(std::chrono::steady_clock::time_point now) {
             last_runtime_tick_ = std::chrono::steady_clock::time_point{};
         }
         if (current_icount >= last_icount_ && current_icount > last_icount_) {
+            const uint64_t current_ccount = cycle_mode ? total_snapshot_cycle_count() : 0;
             auto diff =
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last_speed_update_)
                     .count();
             if (diff > 0) {
                 uint64_t insns_since_last = current_icount - last_icount_;
+                uint64_t cycles_since_last =
+                    current_ccount >= last_ccount_ ? current_ccount - last_ccount_ : 0;
                 speed_ips_ = (insns_since_last * 1000ULL) / static_cast<uint64_t>(diff);
+                speed_cps_ = (cycles_since_last * 1000ULL) / static_cast<uint64_t>(diff);
+                interval_cpi_ =
+                    static_cast<double>(cycles_since_last) / static_cast<double>(insns_since_last);
                 kips_ = speed_ips_ / 1000;
                 if (kips_ > max_kips_) max_kips_ = kips_;
                 kips_history_.push_back(kips_);
                 if (kips_history_.size() > 60) kips_history_.erase(kips_history_.begin());
                 last_icount_ = current_icount;
+                last_ccount_ = current_ccount;
                 last_speed_update_ = now;
             } else if (runtime_duration_.count() > 0) {
-                speed_ips_ = (current_icount * 1000000ULL) /
-                             static_cast<uint64_t>(runtime_duration_.count());
+                speed_ips_ = static_cast<uint64_t>(static_cast<double>(current_icount) * 1000000.0 /
+                                                   static_cast<double>(runtime_duration_.count()));
+                speed_cps_ = static_cast<uint64_t>(static_cast<double>(current_ccount) * 1000000.0 /
+                                                   static_cast<double>(runtime_duration_.count()));
+                interval_cpi_ = current_icount == 0 ? 0.0
+                                                    : static_cast<double>(current_ccount) /
+                                                          static_cast<double>(current_icount);
                 kips_ = speed_ips_ / 1000;
                 if (kips_ > max_kips_) max_kips_ = kips_;
                 kips_history_.push_back(kips_);
                 if (kips_history_.size() > 60) kips_history_.erase(kips_history_.begin());
                 last_icount_ = current_icount;
+                last_ccount_ = current_ccount;
                 last_speed_update_ = now;
             }
         } else if (current_icount < last_icount_) {
             last_icount_ = current_icount;
+            last_ccount_ = cycle_mode ? total_snapshot_cycle_count() : 0;
+            speed_ips_ = 0;
+            speed_cps_ = 0;
+            interval_cpi_ = 0.0;
+        } else {
+            speed_ips_ = 0;
+            speed_cps_ = 0;
+            interval_cpi_ = 0.0;
         }
     }
 }
@@ -1029,7 +1069,7 @@ void Tui::render_build_lines(int inspector_width, int terminal_width, int termin
 
     status_bar_->set_paused(paused_);
     status_bar_->set_status_override(status_override_);
-    status_bar_->update_kips(kips_);
+    status_bar_->update_throughput(speed_ips_, speed_cps_, interval_cpi_);
     status_bar_->set_layout(layout_);
     status_bar_->set_active_page(inspector_pane_->get_page());
     status_bar_->set_scroll_offset(scroll_offset_);
@@ -3271,8 +3311,11 @@ void Tui::update_cache() {
 
 void Tui::reset_speed_history() {
     last_speed_update_ = std::chrono::steady_clock::now();
-    last_icount_ = machine_.primary_hart().e_icount;
+    last_icount_ = total_snapshot_instruction_count();
+    last_ccount_ = machine_.runtime_profile.is_cycle_mode() ? total_snapshot_cycle_count() : 0;
     speed_ips_ = 0;
+    speed_cps_ = 0;
+    interval_cpi_ = 0.0;
     kips_ = 0;
     max_kips_ = 0;
     kips_history_.clear();

@@ -130,3 +130,12 @@ Normative instruction descriptions, CSR definitions, operational formulas, and c
 - *The RISC-V Instruction Set Manual, Volume II: Privileged Architecture*, Document Version `20260120` (January 2026), Editors Andrew Waterman, Krste Asanović, and John Hauser, RISC-V International.
 
 To view a copy of the CC-BY-4.0 license, visit <https://creativecommons.org/licenses/by/4.0/>.
+
+## 6. JSON for Modern C++
+
+SimRV vendors the single-header JSON for Modern C++ library in
+`include/simrv/third_party/nlohmann/json.hpp` (version 3.12.0), from
+<https://github.com/nlohmann/json/tree/v3.12.0>, authored and maintained by Niels Lohmann and
+contributors (copyright 2013-2025). It is used for structured report parsing and serialization.
+The pinned source is the upstream v3.12.0 single-header release. The MIT license is included at
+`include/simrv/third_party/nlohmann/LICENSE.MIT`.

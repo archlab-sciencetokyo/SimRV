@@ -588,12 +588,29 @@ The `simrv-benchmark` suite measures simulation throughput (KIPS/MIPS), memory f
 simrv-benchmark --suite realworld
 
 # Compare performance against Spike and export JSON metrics, including L1 cache statistics
-simrv-benchmark --suite realworld --spike "$(which spike)" --json results.json
+simrv-benchmark --suite realworld --spike "$(which spike)" \
+  --isa rv64gc_zicsr_zifencei_zicntr --json results.json
+
+# Benchmark IA and CA independently, then compare their throughput
+simrv-benchmark --mode fast --runs 5 --warmup 1 --limit 100000 workload.elf --json ia.json
+simrv-benchmark --mode cycle-accurate --runs 5 --warmup 1 --limit 100000 workload.elf --json ca.json
+simrv-benchmark compare ia.json ca.json --allow-mode-change
+
+# Compare process-level runs against Spike with an explicit shared ISA
+simrv-benchmark --suite realworld --spike "$(which spike)" \
+  --isa rv64gc_zicsr_zifencei_zicntr --json results.json
+
+# Compare saved SimRV reports
+simrv-benchmark compare baseline.json candidate.json
+simrv-benchmark compare baseline.json candidate.json --allow-incompatible
 ```
 
 The JSON report's `simrv.cache.available` field is `true` for cycle-accurate runs and `false`
 otherwise. Cache metric fields remain numeric in either case; interpret them only when `available`
 is `true`.
+
+For ACT4 and vector runner prerequisites and examples, see the
+[verification runner guide](verification.md).
 
 ---
 
