@@ -5,6 +5,17 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v3.0.1] — 2026-12-26
+
+- Backport verified cycle-accurate, core, MMIO, CFU, AXI4, and AIA correctness fixes onto `v3.0.0`:
+  - Flush younger in-flight pipeline stages on commit-time interrupts using an exact `trap_epoch_` counter, preserve `*pipe.retired` across commit-time interrupt resets, guard fast-retire against pending H/VS interrupts, and include CA interconnect-wait guards.
+  - Stop bypassing `ICache` on non-coherent cycle-accurate instruction fetches.
+  - Fix `DecodeCache::flush_user()` to classify user vs. supervisor entries by privilege context bits (`way.ctx & 0x3u`) instead of VA sign bits (Sv32 isolation).
+  - Stop `CfuUnit::query_latency()` from calling `execute()`/`execute64()` on plugins without a `query_latency` callback (preventing state mutation during issue) and add missing `#include <format>`.
+  - Honor `TlChannelA::mask` on `PutPartialData` in `ExternalMmioDevice::handle_request()` and unify external capability adapters while preserving exact `dynamic_cast` semantics.
+  - Align AXI4 RV32 wide-beat lane/data-byte handling across all channel paths and eliminate duplicate coarse trace calls for `BusProtocol::Axi4`.
+  - Use runtime hart XLEN in `Imsic::csr_read`/`csr_write` (hosted-RV32), clear level-sensitive `Aplic::set_irq()` sources on deassertion, wire APLIC delegation/`genmsi`/IDC and `mtopei`/`stopei`/`vstopei`, and allow `Smaia`/`Ssaia` access to `miselect`/`mireg`/`siselect`/`sireg`/`vsiselect`/`vsireg`.
+
 ## [v3.0.0] — 2026-11-18
 
 - Promote SimRV 3.0.0 General Availability (GA): dual-width (RV32 / RV64) C++23 RISC-V simulator with interactive TUI workbench, classroom missions, GDB RSP, Spike lockstep, dynamic `.cfg` CPU/SoC/bus/pipeline models, external CFU/MMIO device/parity plugins, and native C++ tooling/packaging.
