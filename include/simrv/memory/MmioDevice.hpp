@@ -30,7 +30,9 @@ class MmioDevice : public TileLinkNode {
     explicit MmioDevice(simrv::core::Machine* machine = nullptr);
     ~MmioDevice() override = default;
 
-    // Fast-path typed read/write interfaces (offset is relative to base_address)
+    // Fast-path typed read/write interfaces (offset is relative to base_address).
+    // Note: default write8/write16 perform a read32 read-modify-write; devices with
+    // side-effecting registers (e.g. read-to-pop FIFOs or W1C status bits) should override them.
     [[nodiscard]] virtual auto read8(MmioOffset offset) -> MmioData8;
     [[nodiscard]] virtual auto read16(MmioOffset offset) -> MmioData16;
     [[nodiscard]] virtual auto read32(MmioOffset offset) -> MmioData32;

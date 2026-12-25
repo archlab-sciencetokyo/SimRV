@@ -155,6 +155,29 @@ simrv -m program.elf
 | `--version` | Display version and build information. |
 | `-h, --help` | Show full command-line help message. |
 
+### Host profiling
+
+Use `simrv profile` to run a normal SimRV command under a host CPU profiler. The `perf` adapter
+records sampled call stacks; the `callgrind` adapter records instruction costs for detailed
+call-tree analysis. These measure host execution time and work, not guest HPM events.
+
+```sh
+simrv profile --adapter perf --output /tmp/simrv.perf.data -- \
+  --cli --config ./my-platform.cfg \
+  --dtb ./platform.dtb \
+  -m ./guest.elf
+perf report -i /tmp/simrv.perf.data
+
+simrv profile --adapter callgrind --output /tmp/simrv.callgrind.out -- \
+  --cli --config ./my-platform.cfg \
+  --dtb ./platform.dtb \
+  -m ./guest.elf
+callgrind_annotate /tmp/simrv.callgrind.out
+```
+
+Profiling tools add overhead, especially Callgrind. Compare profiled runs only with runs using the
+same adapter and settings. Install `perf` or Valgrind separately on the host.
+
 `--log-format` controls simulator diagnostic messages only. JSON diagnostic output uses one record
 per line; `json-pretty` is intended for interactive inspection. It does not change the independent
 schemas or JSONL encoding of architectural trace artifacts.

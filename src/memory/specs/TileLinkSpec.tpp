@@ -76,7 +76,9 @@ auto TemplatedBus<Spec>::enqueue_request(const TlChannelA& req, bool source_rese
                              bus_protocol_name(Spec.protocol));
             return false;
         }
-        trace_axi_request(req, cycle_.load(std::memory_order_relaxed));
+        if constexpr (Spec.protocol != BusProtocol::Axi4) {
+            trace_axi_request(req, cycle_.load(std::memory_order_relaxed));
+        }
     }
 
     const bool data_port = (req.source & 1u) == static_cast<TlSourceId>(TlPort::Data);
@@ -175,7 +177,10 @@ void TemplatedBus<Spec>::process_request(const TimedRequest& request) {
     std::array<simrv::xlen::Byte, CoherenceHub::kLineBytes> response_line{};
     bool has_line_data = false;
 
-    if constexpr (Spec.protocol == BusProtocol::Axi4LiteUnified) {
+    if constexpr (Spec.protocol == BusProtocol::Axi4) {
+        handled = process_axi4_request(request, resp, response_line, has_line_data,
+                                       cache_service_latency);
+    } else if constexpr (Spec.protocol == BusProtocol::Axi4LiteUnified) {
         handled = process_axi_lite_unified_request(request, resp, response_line, has_line_data,
                                                    cache_service_latency);
     }
@@ -426,7 +431,7 @@ void TemplatedBus<Spec>::process_request(const TimedRequest& request) {
         });
     }
 
-    if constexpr (Spec.is_axi()) {
+    if constexpr (Spec.is_axi() && Spec.protocol != BusProtocol::Axi4) {
         trace_axi_response(req, resp, current_cycle + response_latency - 1);
     }
 

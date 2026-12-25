@@ -941,8 +941,11 @@ void test_axi_multibeat_exclusives() {
     beat.last = false;
     TEST_CHECK(bus.send_w(beat));
     TEST_CHECK(ram[0] == simrv::xlen::Byte{0} && !bus.recv_b(response));
-    const unsigned lane = 4 % sizeof(simrv::xlen::Word);
-    beat.data = simrv::xlen::Word{0x55667788} << (lane * 8);
+    const unsigned lane = 4 % simrv::memory::kDefaultAxi4Spec.beat_bytes;
+    beat = {};
+    beat.data_bytes_valid = true;
+    constexpr uint32_t second_word = 0x55667788U;
+    std::memcpy(beat.data_bytes.data() + lane, &second_word, sizeof(second_word));
     beat.strb = 0xfU << lane;
     beat.last = true;
     TEST_CHECK(bus.send_w(beat) && bus.recv_b(response));
@@ -955,11 +958,14 @@ void test_axi_multibeat_exclusives() {
     TEST_CHECK(machine.memory().dma_write(base + 4, &same_value, sizeof(same_value)));
     TEST_CHECK(bus.recv_r(read) && read.resp == simrv::memory::AxiResp::Exokay);
     TEST_CHECK(bus.send_aw(aw));
+    beat = {};
     beat.data = 0xffffffffU;
     beat.strb = 0xf;
     beat.last = false;
     TEST_CHECK(bus.send_w(beat));
-    beat.data = simrv::xlen::Word{0xffffffffU} << (lane * 8);
+    beat = {};
+    beat.data_bytes_valid = true;
+    std::memset(beat.data_bytes.data() + lane, 0xff, sizeof(uint32_t));
     beat.strb = 0xfU << lane;
     beat.last = true;
     TEST_CHECK(bus.send_w(beat) && bus.recv_b(response));
@@ -1055,6 +1061,107 @@ void test_axi4_lite_unified_contention_and_trace() {
     TEST_CHECK(trace_contents.find("R") != std::string::npos);
 }
 
+void test_axi4_full_burst_requests() {
+    std::cout << "[Test] Full AXI4 burst CPU requests (16-byte line fill & writeback)...\n";
+    simrv::core::Machine machine;
+    std::vector<simrv::xlen::Byte> ram(4096, simrv::xlen::Byte{0});
+    for (size_t i = 0; i < 64; ++i) {
+        ram[i] = static_cast<simrv::xlen::Byte>(0xA0 + i);
+    }
+    machine.set_ram_for_testing(ram.data(), ram.size());
+    machine.memory().initialize_mmu();
+    machine.memory().configure_bus(simrv::memory::BusProtocol::Axi4);
+
+    auto& bus = machine.memory().system_bus();
+    TEST_CHECK(bus.protocol() == simrv::memory::BusProtocol::Axi4);
+    bus.configure_timing(/*request_latency=*/1, /*response_latency=*/1,
+                         /*data_request_latency=*/1, /*data_response_latency=*/1,
+                         /*startup_data_response_latency=*/0);
+    auto* axi_bus =
+        dynamic_cast<simrv::memory::TemplatedBus<simrv::memory::kDefaultAxi4Spec>*>(&bus);
+    TEST_CHECK(axi_bus != nullptr);
+    const std::string trace_path = "/tmp/simrv_axi4_full_burst_trace_test.txt";
+    axi_bus->axi_tracer().set_path(trace_path);
+    axi_bus->axi_tracer().enable(true);
+
+    const auto base = simrv::memory::kDramBaseAddress;
+
+    // Issue a 16-byte cache-line read (size=4) over full AXI4.
+    simrv::memory::TlChannelA read_req{};
+    read_req.opcode = simrv::memory::TlOpcodeA::Get;
+    read_req.size = 4;  // 16 bytes
+    read_req.source = 1;
+    read_req.address = base;
+    TEST_CHECK(bus.send_request(read_req));
+
+    simrv::memory::Bus::TimedResponse read_resp{};
+    bool got_read_resp = false;
+    for (int cycle = 0; cycle < 16; ++cycle) {
+        bus.advance_cycle();
+        if (bus.try_get_timed_response(read_req.source, read_resp)) {
+            got_read_resp = true;
+            break;
+        }
+    }
+    TEST_CHECK(got_read_resp);
+    TEST_CHECK(!read_resp.payload.failed());
+    TEST_CHECK(read_resp.has_line_data);
+    for (size_t i = 0; i < 16; ++i) {
+        TEST_CHECK(read_resp.line_data[i] == static_cast<simrv::xlen::Byte>(0xA0 + i));
+    }
+
+    // Issue an 8-byte write (size=3) via send_request and verify AW/W/B.
+    const std::array<simrv::xlen::Byte, 8> write_bytes = {
+        simrv::xlen::Byte{0x11}, simrv::xlen::Byte{0x22}, simrv::xlen::Byte{0x33},
+        simrv::xlen::Byte{0x44}, simrv::xlen::Byte{0x55}, simrv::xlen::Byte{0x66},
+        simrv::xlen::Byte{0x77}, simrv::xlen::Byte{0x88},
+    };
+    simrv::memory::TlChannelA w_req{};
+    w_req.opcode = simrv::memory::TlOpcodeA::PutFullData;
+    w_req.size = 3;
+    w_req.source = 0;
+    w_req.address = base + 32;
+    w_req.mask = 0xFF;
+    std::memcpy(&w_req.data, write_bytes.data(), 8);
+    TEST_CHECK(bus.send_request(w_req));
+
+    simrv::memory::Bus::TimedResponse write_resp{};
+    bool got_write_resp = false;
+    for (int cycle = 0; cycle < 16; ++cycle) {
+        bus.advance_cycle();
+        if (bus.try_get_timed_response(0, write_resp)) {
+            got_write_resp = true;
+            break;
+        }
+    }
+    TEST_CHECK(got_write_resp);
+    TEST_CHECK(!write_resp.payload.failed());
+    for (size_t i = 0; i < 8; ++i) {
+        TEST_CHECK(ram[32 + i] == write_bytes[i]);
+    }
+
+    // Also test multi-beat AXI4 burst write + read directly via axi_write / axi_read.
+    const std::array<simrv::xlen::Word, 4> burst_words = {0x12345678U, 0x9ABCDEF0U, 0xCAFEBABEU,
+                                                          0xDEADBEEFU};
+    TEST_CHECK(bus.axi_write(base.raw() + 64, burst_words, 4) == simrv::memory::AxiResp::Okay);
+    const auto [burst_resp, read_words] = bus.axi_read(base.raw() + 64, 4, 3);
+    TEST_CHECK(burst_resp == simrv::memory::AxiResp::Okay);
+    TEST_CHECK(read_words.size() == 4);
+    for (size_t i = 0; i < 4; ++i) {
+        TEST_CHECK(read_words[i] == burst_words[i]);
+    }
+
+    axi_bus->axi_tracer().enable(false);
+    std::ifstream trace_in(trace_path);
+    TEST_CHECK(trace_in.is_open());
+    std::string trace_contents((std::istreambuf_iterator<char>(trace_in)),
+                               std::istreambuf_iterator<char>());
+    TEST_CHECK(trace_contents.find("AR") != std::string::npos);
+    TEST_CHECK(trace_contents.find("AW") != std::string::npos);
+    TEST_CHECK(trace_contents.find("W") != std::string::npos);
+    TEST_CHECK(trace_contents.find("B") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -1078,6 +1185,7 @@ int main() {
     test_axi_multibeat_exclusives();
     test_config_and_cli_bus_selection();
     test_axi4_lite_unified_contention_and_trace();
+    test_axi4_full_burst_requests();
     std::cout << "All BusProtocol tests passed!\n";
     return 0;
 }

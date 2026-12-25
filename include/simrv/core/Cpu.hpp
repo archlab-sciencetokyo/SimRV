@@ -986,8 +986,20 @@ class CPU {
         -> CachedOp*;
     auto execute_cached_fallback(Machine& machine) -> void;
     auto dispatch_pending_interrupts() -> void;
+    [[nodiscard]] SIMRV_ALWAYS_INLINE auto has_potential_pending_interrupt() const noexcept
+        -> bool {
+        if ((state_.mip & state_.mie) != 0u) return true;
+        if (isa::misa_has_extension(state_.misa, isa::IsaExtension::H)) {
+            if ((state_.hip | state_.hvip | state_.vsip) != 0u || state_.vstip_sstc ||
+                state_.supervisor_guest_external_pending() != 0u ||
+                state_.selected_guest_external_pending() != 0u) {
+                return true;
+            }
+        }
+        return false;
+    }
     SIMRV_ALWAYS_INLINE auto handle_cached_interrupts() -> void {
-        if (simrv::compiler::unlikely((state_.mip & state_.mie) != 0u)) {
+        if (simrv::compiler::unlikely(has_potential_pending_interrupt())) {
             dispatch_pending_interrupts();
         }
     }
@@ -1055,6 +1067,7 @@ class CPU {
     bool hypervisor_memory_access_active_ = false;
     // Six dirty bits followed by six value bits: MTIP, MSIP, MEIP, STIP, SSIP, SEIP.
     std::atomic<uint16_t> pending_interrupt_lines_{0};
+    uint64_t trap_epoch_{0};
     simrv::xlen::Counter next_register_trace_sequence_ = 0;
     simrv::xlen::Counter next_logical_issue_sequence_ = 0;
 
@@ -1080,6 +1093,8 @@ class CPU {
     [[nodiscard]] constexpr auto hart_id() const noexcept -> simrv::xlen::HartId {
         return state_.hart_id();
     }
+    /// Non-owning pointer to the owning Machine (may be null in standalone CPU unit tests).
+    [[nodiscard]] auto machine() const noexcept -> Machine* { return machine_; }
 
     [[nodiscard]] SIMRV_ALWAYS_INLINE constexpr auto effective_data_privilege() const noexcept
         -> simrv::xlen::PrivilegeLevel {

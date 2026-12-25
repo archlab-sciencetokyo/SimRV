@@ -138,6 +138,166 @@ void TemplatedBus<Spec>::trace_axi_response(const TlChannelA& req, const TlChann
 }
 
 template <BusProtocolSpec Spec>
+auto TemplatedBus<Spec>::process_axi4_request(
+    const TimedRequest& request, TlChannelD& response,
+    std::array<simrv::xlen::Byte, CoherenceHub::kLineBytes>& response_line, bool& has_line_data,
+    uint32_t& cache_service_latency) -> bool {
+    const auto& req = request.payload;
+    const bool is_read = req.opcode == TlOpcodeA::Get;
+    const bool is_write =
+        req.opcode == TlOpcodeA::PutFullData || req.opcode == TlOpcodeA::PutPartialData;
+    if (!is_read && !is_write) return false;
+
+    response.opcode = is_read ? TlOpcodeD::AccessAckData : TlOpcodeD::AccessAck;
+    if (req.corrupt || request.multibeat_data_corrupt) {
+        response.denied = true;
+        response.corrupt = req.corrupt || request.multibeat_data_corrupt;
+        return true;
+    }
+
+    const size_t bytes = size_t{1} << req.size;
+    const uint32_t bus_bytes = std::min<uint32_t>(spec_.beat_bytes, 16u);
+    const AxiId tx_id = spec_.id_width_bits >= 32 ? static_cast<AxiId>(req.source)
+                                                  : static_cast<AxiId>(req.source) &
+                                                        ((AxiId{1} << spec_.id_width_bits) - 1U);
+    size_t total_beats = 0;
+    bool okay = true;
+
+    if (is_read) {
+        const bool is_mmio = router_.resolve_device(req.address) != nullptr;
+        const size_t max_beat = is_mmio ? std::min<uint32_t>(4, bus_bytes) : bus_bytes;
+        const bool line_response = bytes > kTlBeatBytes;
+        has_line_data = line_response;
+        for (size_t offset = 0; offset < bytes;) {
+            const auto address = req.address.raw() + offset;
+            const bool dev_at_addr =
+                router_.resolve_device(simrv::xlen::PhysAddr{address}) != nullptr;
+            const size_t width = dev_at_addr ? std::min<uint32_t>(4, bus_bytes) : max_beat;
+            size_t beat_bytes = std::min(width, bytes - offset);
+            while (beat_bytes > 1 && (address & (beat_bytes - 1U)) != 0) {
+                beat_bytes >>= 1U;
+            }
+            size_t burst_beats = 1;
+            if (!dev_at_addr && beat_bytes == width && ((bytes - offset) >= width)) {
+                burst_beats = std::min<size_t>((bytes - offset) / width, spec_.max_burst_beats);
+                // Respect AXI4 4 KiB burst boundary.
+                const size_t page_rem = (4096U - (address & 0xfffU)) / width;
+                burst_beats = std::max<size_t>(1, std::min(burst_beats, page_rem));
+            }
+            const Axi4Ar ar{.id = tx_id,
+                            .addr = static_cast<simrv::xlen::Address>(address),
+                            .len = static_cast<uint8_t>(burst_beats - 1U),
+                            .size = size_to_axi_size(static_cast<uint8_t>(beat_bytes)),
+                            .burst = AxiBurst::Incr};
+            if (!send_ar(ar)) {
+                okay = false;
+                break;
+            }
+            for (size_t beat = 0; beat < burst_beats; ++beat) {
+                Axi4R r{};
+                if (!recv_r(r) || r.resp != AxiResp::Okay) {
+                    okay = false;
+                    break;
+                }
+                const auto beat_addr = address + beat * beat_bytes;
+                const size_t lane = static_cast<size_t>(beat_addr % bus_bytes);
+                for (size_t i = 0; i < beat_bytes; ++i) {
+                    const auto byte = axi_read_byte(r, static_cast<uint32_t>(lane + i));
+                    if (line_response) {
+                        response_line[offset + beat * beat_bytes + i] = byte;
+                    } else {
+                        response.data |= static_cast<uint64_t>(byte)
+                                         << ((offset + beat * beat_bytes + i) * 8U);
+                    }
+                }
+            }
+            if (!okay) break;
+            total_beats += burst_beats;
+            offset += burst_beats * beat_bytes;
+        }
+    } else {
+        const auto end_address = req.address.raw() + bytes;
+        const bool is_mmio = router_.resolve_device(req.address) != nullptr;
+        const size_t beat_width = is_mmio ? std::min<uint32_t>(4, bus_bytes) : bus_bytes;
+        const auto aligned_start =
+            req.address.raw() & ~static_cast<simrv::xlen::Address>(beat_width - 1U);
+        const size_t num_beats =
+            static_cast<size_t>((end_address - aligned_start + beat_width - 1U) / beat_width);
+
+        for (size_t base_beat = 0; base_beat < num_beats;) {
+            const auto burst_addr = aligned_start + base_beat * beat_width;
+            size_t burst_beats = std::min<size_t>(num_beats - base_beat, spec_.max_burst_beats);
+            const size_t page_rem = (4096U - (burst_addr & 0xfffU)) / beat_width;
+            burst_beats = std::max<size_t>(1, std::min(burst_beats, page_rem));
+            if (is_mmio) burst_beats = 1;
+
+            const Axi4Aw aw{.id = tx_id,
+                            .addr = burst_addr,
+                            .len = static_cast<uint8_t>(burst_beats - 1U),
+                            .size = size_to_axi_size(static_cast<uint8_t>(beat_width)),
+                            .burst = AxiBurst::Incr};
+            if (!send_aw(aw)) {
+                okay = false;
+                break;
+            }
+            for (size_t b = 0; b < burst_beats; ++b) {
+                const auto word_address = burst_addr + b * beat_width;
+                Axi4W w{};
+                w.last = (b + 1U == burst_beats);
+                w.strb = 0;
+                for (size_t lane = 0; lane < beat_width; ++lane) {
+                    const auto address = word_address + lane;
+                    if (address < req.address.raw() || address >= end_address) continue;
+                    const size_t offset = static_cast<size_t>(address - req.address.raw());
+                    const size_t tl_lane = static_cast<size_t>(address & (kTlBeatBytes - 1U));
+                    bool enabled = false;
+                    simrv::xlen::Byte byte{};
+                    if (request.has_multibeat_data) {
+                        enabled = (request.masks[offset / kTlBeatBytes] &
+                                   (TlMask{1} << (offset % kTlBeatBytes))) != 0;
+                        byte = request.data[offset];
+                    } else if (req.opcode == TlOpcodeA::PutPartialData) {
+                        enabled = (req.mask & (TlMask{1} << tl_lane)) != 0;
+                        byte = static_cast<simrv::xlen::Byte>((req.data >> (tl_lane * 8U)) & 0xffU);
+                    } else {
+                        enabled = (req.mask & (TlMask{1} << tl_lane)) != 0;
+                        byte = static_cast<simrv::xlen::Byte>((req.data >> (offset * 8U)) & 0xffU);
+                    }
+                    if (!enabled) continue;
+                    const size_t bus_lane = static_cast<size_t>(address % bus_bytes);
+                    if (bus_bytes > sizeof(simrv::xlen::Word)) {
+                        w.data_bytes_valid = true;
+                        w.data_bytes[bus_lane] = byte;
+                    } else {
+                        w.data |= static_cast<simrv::xlen::Word>(byte) << (bus_lane * 8U);
+                    }
+                    w.strb |= uint32_t{1} << bus_lane;
+                }
+                if (!send_w(w)) {
+                    okay = false;
+                    break;
+                }
+            }
+            if (!okay) break;
+            process_axi_writes(burst_beats);
+            Axi4B b_resp{};
+            if (!recv_b(b_resp) || b_resp.resp != AxiResp::Okay) {
+                okay = false;
+                break;
+            }
+            total_beats += burst_beats;
+            base_beat += burst_beats;
+        }
+    }
+
+    response.denied = !okay;
+    if (total_beats > 1) {
+        cache_service_latency += static_cast<uint32_t>(total_beats - 1U);
+    }
+    return true;
+}
+
+template <BusProtocolSpec Spec>
 auto TemplatedBus<Spec>::process_axi_lite_unified_request(
     const TimedRequest& request, TlChannelD& response,
     std::array<simrv::xlen::Byte, CoherenceHub::kLineBytes>& response_line, bool& has_line_data,
@@ -337,8 +497,10 @@ auto TemplatedBus<Spec>::send_ar(const Axi4Ar& ar) -> bool {
         const auto exclusive_bytes = axi_exclusive_bytes(ar.size, ar.len, ar.addr);
         if (ar.lock > 1 || (ar.lock != 0 && Spec.protocol != BusProtocol::Axi4) ||
             (ar.lock == 1 && exclusive_bytes == 0) ||
-            !axi_burst_valid(ar.burst, ar.size, ar.len, spec_.max_burst_beats, spec_.supports_burst,
-                             spec_.beat_bytes, ar.addr, Spec.unified_write_address_data) ||
+            !axi_burst_valid(
+                ar.burst, ar.size, ar.len, spec_.max_burst_beats, spec_.supports_burst,
+                spec_.beat_bytes, ar.addr,
+                Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4) ||
             !axi_id_fits(ar.id, spec_.id_width_bits) ||
             pending_ar_.size() >= spec_.max_outstanding) {
             return false;
@@ -357,7 +519,7 @@ void TemplatedBus<Spec>::produce_axi_read_beat() {
         const auto& ar = pending_ar_.front();
         const uint32_t beat_bytes = uint32_t{1} << ar.size;
         const uint32_t bus_bytes =
-            Spec.unified_write_address_data
+            (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
                 ? spec_.beat_bytes
                 : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
         const uint32_t total_beats = static_cast<uint32_t>(ar.len) + 1U;
@@ -377,7 +539,10 @@ void TemplatedBus<Spec>::produce_axi_read_beat() {
             if (bus_lane < sizeof(simrv::xlen::Word)) {
                 response.data |= static_cast<simrv::xlen::Word>(byte) << (bus_lane * 8U);
             }
-            if (bus_lane < response.data_bytes.size()) response.data_bytes[bus_lane] = byte;
+            if (bus_lane < response.data_bytes.size()) {
+                response.data_bytes[bus_lane] = byte;
+                if (bus_bytes > sizeof(simrv::xlen::Word)) response.data_bytes_valid = true;
+            }
         };
         if (machine_.ram_data() != nullptr &&
             geometry.contains(simrv::xlen::PhysAddr{beat_addr}, active_bytes)) {
@@ -466,8 +631,10 @@ auto TemplatedBus<Spec>::send_aw(const Axi4Aw& aw) -> bool {
         const auto exclusive_bytes = axi_exclusive_bytes(aw.size, aw.len, aw.addr);
         if (aw.lock > 1 || (aw.lock != 0 && Spec.protocol != BusProtocol::Axi4) ||
             (aw.lock == 1 && exclusive_bytes == 0) ||
-            !axi_burst_valid(aw.burst, aw.size, aw.len, spec_.max_burst_beats, spec_.supports_burst,
-                             spec_.beat_bytes, aw.addr, Spec.unified_write_address_data) ||
+            !axi_burst_valid(
+                aw.burst, aw.size, aw.len, spec_.max_burst_beats, spec_.supports_burst,
+                spec_.beat_bytes, aw.addr,
+                Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4) ||
             !axi_id_fits(aw.id, spec_.id_width_bits) ||
             pending_aw_.size() + pending_b_.size() >= spec_.max_outstanding) {
             return false;
@@ -524,7 +691,7 @@ void TemplatedBus<Spec>::process_axi_writes(size_t max_beats) {
                 bool well_formed = !early && pending_w_[expected - 1].last;
                 const uint32_t beat_bytes = uint32_t{1} << aw.size;
                 const uint32_t bus_bytes =
-                    Spec.unified_write_address_data
+                    (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
                         ? spec_.beat_bytes
                         : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
                 for (size_t i = 0; well_formed && i < expected; ++i) {
@@ -577,7 +744,7 @@ void TemplatedBus<Spec>::process_axi_writes(size_t max_beats) {
             pending_w_.erase(pending_w_.begin());
             const uint32_t beat_bytes = uint32_t{1} << aw.size;
             const uint32_t bus_bytes =
-                Spec.unified_write_address_data
+                (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
                     ? spec_.beat_bytes
                     : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
             const uint32_t expected_beats = static_cast<uint32_t>(aw.len) + 1U;
@@ -695,9 +862,16 @@ auto TemplatedBus<Spec>::axi_read(simrv::xlen::Address addr, uint8_t size_bytes,
             if (r.resp != AxiResp::Okay) worst = r.resp;
             const auto beat_addr =
                 axi_beat_address(addr, size_bytes, uint32_t{len} + 1U, AxiBurst::Incr, i);
-            const auto lane =
-                beat_addr % std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
-            out.push_back(r.data >> (lane * 8U));
+            const uint32_t bus_bytes =
+                (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
+                    ? spec_.beat_bytes
+                    : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
+            const auto lane = beat_addr % bus_bytes;
+            simrv::xlen::Word value = 0;
+            for (uint32_t b = 0; b < size_bytes; ++b) {
+                value |= static_cast<simrv::xlen::Word>(axi_read_byte(r, lane + b)) << (b * 8U);
+            }
+            out.push_back(value);
         }
         return {worst, out};
     }
@@ -733,10 +907,21 @@ auto TemplatedBus<Spec>::axi_write(simrv::xlen::Address addr,
             const auto beat_addr =
                 axi_beat_address(addr, size_bytes, static_cast<uint32_t>(data.size()),
                                  AxiBurst::Incr, static_cast<uint32_t>(i));
-            const auto lane =
-                beat_addr % std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
+            const uint32_t bus_bytes =
+                (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
+                    ? spec_.beat_bytes
+                    : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
+            const auto lane = beat_addr % bus_bytes;
             const auto active_bytes = size_bytes - (beat_addr & (size_bytes - 1U));
-            w.data = data[i] << (lane * 8U);
+            if (bus_bytes > sizeof(simrv::xlen::Word)) {
+                w.data_bytes_valid = true;
+                for (uint32_t b = 0; b < active_bytes; ++b) {
+                    w.data_bytes[lane + b] =
+                        static_cast<simrv::xlen::Byte>((data[i] >> (b * 8U)) & 0xffU);
+                }
+            } else {
+                w.data = data[i] << (lane * 8U);
+            }
             w.strb = (strb & ((uint32_t{1} << active_bytes) - 1U)) << lane;
             w.last = (i + 1U == data.size());
             if (!send_w(w)) return AxiResp::Slverr;

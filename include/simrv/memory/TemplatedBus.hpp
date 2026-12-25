@@ -111,6 +111,7 @@ class TemplatedBus final : public Bus {
     auto axi_write(simrv::xlen::Address addr, std::span<const simrv::xlen::Word> data,
                    uint8_t size_bytes, uint32_t strb = 0xFFFFFFFFU) -> AxiResp override;
 
+    void set_axi_trace_enabled(bool enabled) override { axi_tracer_.enable(enabled); }
     [[nodiscard]] auto axi_tracer() noexcept -> Axi4Tracer& { return axi_tracer_; }
     [[nodiscard]] auto axi_tracer() const noexcept -> const Axi4Tracer& { return axi_tracer_; }
 
@@ -187,6 +188,10 @@ class TemplatedBus final : public Bus {
     void trace_axi_response(const TlChannelA& request, const TlChannelD& response, uint64_t cycle);
     void trace_axi_request(const TlChannelA& request, uint64_t cycle);
     auto process_axi_lite_unified_request(
+        const TimedRequest& request, TlChannelD& response,
+        std::array<simrv::xlen::Byte, CoherenceHub::kLineBytes>& response_line, bool& has_line_data,
+        uint32_t& cache_service_latency) -> bool;
+    auto process_axi4_request(
         const TimedRequest& request, TlChannelD& response,
         std::array<simrv::xlen::Byte, CoherenceHub::kLineBytes>& response_line, bool& has_line_data,
         uint32_t& cache_service_latency) -> bool;

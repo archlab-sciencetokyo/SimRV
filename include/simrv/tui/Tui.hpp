@@ -340,6 +340,8 @@ class Tui : public core::ITelemetrySink, public core::IConsoleSink {
 
     /// Deliver one terminal byte to the configured guest console endpoint.
     void write_guest_input(uint8_t byte);
+    void hold_guest_key(uint16_t keycode, bool shifted = false, bool control = false);
+    void release_guest_keys();
     TuiModal modal_;
 
     std::unique_ptr<InspectorPane> inspector_pane_;
@@ -471,6 +473,9 @@ class Tui : public core::ITelemetrySink, public core::IConsoleSink {
     std::array<uint8_t, 256> input_bytes_{};
     size_t input_pos_ = 0;
     size_t input_size_ = 0;
+    std::array<uint16_t, 3> guest_held_keys_{};
+    size_t guest_held_key_count_ = 0;
+    std::chrono::steady_clock::time_point guest_key_release_at_{};
 
     // Thread-safe queues for decoupling writes from simulation
     std::string tx_buffer_;

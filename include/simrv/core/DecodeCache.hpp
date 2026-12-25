@@ -647,13 +647,10 @@ class DecodeCache {
         for (auto& set : sets_) {
             for (auto& way : set.ways) {
                 if (way.valid) {
-                    const auto cpc = way.cpc.raw();
-                    // In canonical RISC-V Sv39/Sv48 and Sv32, kernel address space is in the higher
-                    // half (sign bit set, i.e. cpc >= 0x80000000 on RV32 or cpc >=
-                    // 0xFFFFFFFF80000000 on RV64). User-space addresses have the sign bit clear
-                    // (non-negative signed value).
-                    const bool is_user =
-                        (static_cast<std::make_signed_t<simrv::xlen::Address>>(cpc) >= 0);
+                    // The low context bits encode privilege. Virtual-address ranges do not
+                    // reliably distinguish user from supervisor mappings, especially for Sv32.
+                    const bool is_user = static_cast<simrv::xlen::PrivilegeLevel>(way.ctx & 0x3u) ==
+                                         simrv::xlen::PrivilegeLevel::User;
                     if (is_user) {
                         way.valid = 0;
                         way.next_seq_idx = kInvalidSeqIndex;

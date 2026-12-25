@@ -31,6 +31,7 @@
 #include "simrv/device/ResetControlMmio.hpp"
 #include "simrv/device/RingBufferEthernetMmio.hpp"
 #include "simrv/device/SerialDevice.hpp"
+#include "simrv/device/SimpleFramebufferMmio.hpp"
 #include "simrv/isa/Common.hpp"
 #include "simrv/isa/IsaTypes.hpp"
 #include "simrv/memory/MemorySubsystem.hpp"
@@ -231,6 +232,33 @@ void test_dummy_mmio_behavior() {
     TEST_CHECK(device.read32(simrv::memory::MmioOffset{0}) == 0x12345678);
 }
 
+void test_simple_framebuffer_mmio_behavior() {
+    simrv::core::FramebufferConfig geom{};
+    geom.width = 640;
+    geom.height = 480;
+    geom.stride = 1280;
+    geom.bpp = 2;
+    geom.format = simrv::core::FramebufferFormat::R5G6B5;
+    simrv::device::SimpleFramebufferMmio fb("simple-framebuffer", simrv::xlen::PhysAddr{0x20000000},
+                                            0x200000, geom);
+    TEST_CHECK(std::string_view(fb.name()) == "simple-framebuffer");
+    TEST_CHECK(fb.base_address() == 0x20000000 && fb.size() == 0x200000);
+    TEST_CHECK(fb.framebuffer_geometry().base == 0x20000000);
+    TEST_CHECK(fb.framebuffer_data().size() == 0x200000);
+    TEST_CHECK(fb.frame_id() == 0);
+    fb.write32(simrv::memory::MmioOffset{4}, 0xdeadbeefU);
+    TEST_CHECK(fb.read32(simrv::memory::MmioOffset{4}) == 0xdeadbeefU);
+    TEST_CHECK(fb.read16(simrv::memory::MmioOffset{4}) == 0xbeefU);
+    TEST_CHECK(fb.frame_id() == 1);
+
+    // Out-of-aperture writes/reads must not touch trailing backing storage.
+    simrv::device::SimpleFramebufferMmio bounded("bounded-fb", simrv::xlen::PhysAddr{0x20000000},
+                                                 0x100, geom);
+    bounded.write32(simrv::memory::MmioOffset{0x100}, 0x12345678U);
+    TEST_CHECK(bounded.read32(simrv::memory::MmioOffset{0x100}) == 0);
+    TEST_CHECK(bounded.frame_id() == 0);
+}
+
 void test_vexriscv_profile_validation() {
     std::cout << "[Test] VexRiscv profile validation...\n";
     auto path = simrv::core::resolve_cpu_model_path("vexriscv");
@@ -299,6 +327,89 @@ void test_ibex_profile_validation() {
     TEST_CHECK(cpu.pipeline_sim.config.pipeline_type == simrv::pipeline::PipelineType::ThreeStage);
 }
 
+void test_vipt_l1_caches() {
+    std::cout << "[Test] VIPT L1I/L1D indexing & synonym invalidation...\n";
+    simrv::pipeline::CpuModelConfig cfg{};
+    std::istringstream ss(
+        "[instruction_cache]\n"
+        "capacity_bytes = 16384\n"
+        "associativity = 4\n"
+        "line_bytes = 16\n"
+        "indexing = \"vipt\"\n"
+        "[data_cache]\n"
+        "capacity_bytes = 16384\n"
+        "associativity = 1\n"
+        "line_bytes = 16\n"
+        "indexing = \"vipt\"\n");
+    TEST_CHECK(simrv::core::parse_cpu_config_stream(ss, cfg));
+    TEST_CHECK(cfg.instruction_cache.indexing == simrv::pipeline::CacheIndexingMode::Vipt);
+    TEST_CHECK(cfg.data_cache.indexing == simrv::pipeline::CacheIndexingMode::Vipt);
+
+    // 1. Alias-free 4-way 16 KiB VIPT ICache: 4 KiB per way, indexed by vaddr[11:4].
+    simrv::cache::ICache icache;
+    TEST_CHECK(icache.configure(16384, 4, 16));
+    icache.set_vipt_indexing(true);
+    std::array<simrv::xlen::Byte, simrv::cache::ICache::kLineBytes> line{};
+    line[0] = simrv::xlen::Byte{0x13};  // NOP low byte
+    line[1] = simrv::xlen::Byte{0x00};
+    line[2] = simrv::xlen::Byte{0x00};
+    line[3] = simrv::xlen::Byte{0x00};
+    const simrv::xlen::VirtAddr v_inst{0x10000000ULL};
+    const simrv::xlen::PhysAddr p_inst{0x80000000ULL};
+    icache.insert(v_inst, p_inst, line.data());
+    uint32_t word = 0;
+    TEST_CHECK(icache.read(v_inst, p_inst, word));
+    TEST_CHECK(word == 0x00000013U);
+
+    // 2. Aliasing 1-way 16 KiB VIPT DCache: 16 KiB > 4 KiB page size -> virtual color bits [13:12].
+    // Inserting the same physical line via a different virtual color invalidates the old synonym.
+    simrv::cache::DCache dcache;
+    TEST_CHECK(dcache.configure(16384, 1, 16));
+    dcache.set_vipt_indexing(true);
+    const simrv::xlen::VirtAddr v_color0{0x00010000ULL};
+    const simrv::xlen::VirtAddr v_color1{0x00011000ULL};  // Different bit 12
+    const simrv::xlen::PhysAddr p_data{0x80002000ULL};
+    std::array<simrv::xlen::Byte, simrv::cache::DCache::kLineBytes> dline{};
+    dline[0] = simrv::xlen::Byte{0x78};
+    dline[1] = simrv::xlen::Byte{0x56};
+    dline[2] = simrv::xlen::Byte{0x34};
+    dline[3] = simrv::xlen::Byte{0x12};
+    dcache.insert(v_color0, p_data, dline.data());
+    simrv::xlen::Word loaded = 0;
+    TEST_CHECK(dcache.read(v_color0, p_data, loaded, simrv::isa::Funct3::Lw));
+    TEST_CHECK(loaded == 0x12345678ULL);
+
+    // Insert under color1 -> synonym at color0 must be invalidated, color1 hits.
+    dcache.insert(v_color1, p_data, dline.data());
+    TEST_CHECK(!dcache.read(v_color0, p_data, loaded, simrv::isa::Funct3::Lw));
+    TEST_CHECK(dcache.read(v_color1, p_data, loaded, simrv::isa::Funct3::Lw));
+    TEST_CHECK(loaded == 0x12345678ULL);
+    TEST_CHECK(dcache.line_state(p_data) == simrv::memory::MesiState::Exclusive);
+
+    // Modified synonym must preserve dirty data when relocated to another color.
+    TEST_CHECK(dcache.write(v_color1, p_data, 0xCAFEBABEULL, simrv::isa::Funct3::Sw));
+    TEST_CHECK(dcache.line_state(p_data) == simrv::memory::MesiState::Modified);
+    dcache.insert(v_color0, p_data, dline.data(), simrv::memory::MesiState::Exclusive);
+    TEST_CHECK(dcache.line_state(p_data) == simrv::memory::MesiState::Modified);
+    TEST_CHECK(dcache.read(v_color0, p_data, loaded, simrv::isa::Funct3::Lwu));
+    TEST_CHECK(loaded == 0xCAFEBABEULL);
+
+    // 3. VIVT tag domain keeps virtual tags distinct from physical line addresses.
+    simrv::cache::DCache vivt_dcache;
+    TEST_CHECK(vivt_dcache.configure(4096, 2, 64));
+    vivt_dcache.set_indexing_mode(simrv::memory::CacheIndexingMode::Vivt);
+    const simrv::xlen::VirtAddr v_vivt{0x00400000ULL};
+    const simrv::xlen::PhysAddr p_vivt{0x80004000ULL};
+    vivt_dcache.insert(v_vivt, p_vivt, dline.data());
+    const uint32_t vivt_set = (v_vivt.raw() >> 6u) & (vivt_dcache.set_count() - 1u);
+    const auto tag_entry = vivt_dcache.get_line_tag_entry(vivt_set, 0);
+    TEST_CHECK(tag_entry.is_virtual());
+    TEST_CHECK(tag_entry.as_virt() == v_vivt);
+    TEST_CHECK(tag_entry !=
+               simrv::memory::CacheLineTag::from_phys(simrv::xlen::PhysAddr{v_vivt.raw()}));
+    TEST_CHECK(vivt_dcache.get_line_physical_line(vivt_set, 0) == p_vivt);
+}
+
 int main() {
     test_timing_front_cache();
     test_vexriscv_profile_validation();
@@ -306,6 +417,8 @@ int main() {
     test_soc_metadata_parser();
     test_soc_manifest_export();
     test_dummy_mmio_behavior();
+    test_simple_framebuffer_mmio_behavior();
+    test_vipt_l1_caches();
 
     return 0;
 }

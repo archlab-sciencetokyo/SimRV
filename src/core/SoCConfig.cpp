@@ -51,7 +51,7 @@ auto SmpTopologyConfig::validate() const -> std::expected<void, std::string> {
         if (cluster.harts.empty()) {
             return std::unexpected("SMP clusters must contain at least one hart");
         }
-        if (auto result = validate_cache(cluster.l2, "cluster L2", 64 * 1024, 8); !result) {
+        if (auto result = validate_cache(cluster.l2, "cluster L2", 128 * 1024, 8); !result) {
             return result;
         }
         for (const auto hart : cluster.harts) {

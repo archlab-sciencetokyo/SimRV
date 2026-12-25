@@ -32,8 +32,10 @@ auto render_cache_way_row(const simrv::core::CPU& cpu, int way_idx, int inspect_
         is_icache ? ic.is_line_valid(set_idx, way_u32) : dc.is_line_valid(set_idx, way_u32);
     simrv::memory::MesiState coh =
         is_icache ? ic.get_line_state(set_idx, way_u32) : dc.get_line_state(set_idx, way_u32);
-    simrv::xlen::Address tag =
-        (is_icache ? ic.get_line_tag(set_idx, way_u32) : dc.get_line_tag(set_idx, way_u32)).raw();
+    const auto tag_entry = is_icache ? ic.get_line_tag_entry(set_idx, way_u32)
+                                     : dc.get_line_tag_entry(set_idx, way_u32);
+    const simrv::xlen::Address tag = tag_entry.raw;
+    const char tag_domain = tag_entry.is_virtual() ? 'V' : 'P';
     uint64_t lru = is_icache ? ic.get_line_last_used(set_idx, way_u32)
                              : dc.get_line_last_used(set_idx, way_u32);
 
@@ -49,9 +51,10 @@ auto render_cache_way_row(const simrv::core::CPU& cpu, int way_idx, int inspect_
         status_tag = std::format("{}INVALID\033[0m", kThemeMuted);
     } else if (framework::active_render_context().density == framework::Density::Compact ||
                width < 45) {
-        status_tag = std::format("{}0x{:08x}…\033[0m", kThemeVal, static_cast<uint32_t>(tag));
+        status_tag = std::format("{}({})0x{:08x}…\033[0m", kThemeVal, tag_domain,
+                                 static_cast<uint32_t>(tag));
     } else {
-        status_tag = std::format("{}0x{:016x}\033[0m", kThemeVal, tag);
+        status_tag = std::format("{}({})0x{:016x}\033[0m", kThemeVal, tag_domain, tag);
     }
 
     std::string cursor_marker =
@@ -336,9 +339,11 @@ auto InspectorPane::render_cache_stats(const simrv::core::CPU& cpu, int logical_
             const auto& cache = is_ic
                                     ? static_cast<const simrv::cache::BaseCache<1024, 64, 8>&>(ic)
                                     : static_cast<const simrv::cache::BaseCache<1024, 64, 8>&>(dc);
-            simrv::xlen::Address ev_tag = cache.last_evicted_tag().raw();
+            const auto ev_entry = cache.last_evicted_tag_entry();
             std::string ev_str =
-                (ev_tag == ~simrv::xlen::Address{0}) ? "None" : std::format("0x{:016x}", ev_tag);
+                ev_entry.is_invalid()
+                    ? "None"
+                    : std::format("({})0x{:016x}", ev_entry.is_virtual() ? 'V' : 'P', ev_entry.raw);
             uint32_t r_set = cache.last_replaced_set();
             uint32_t r_way = cache.last_replaced_way();
             std::string r_loc =

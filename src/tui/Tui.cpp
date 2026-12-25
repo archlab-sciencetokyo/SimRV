@@ -2965,12 +2965,44 @@ constexpr auto ascii_to_linux_keycode_and_shift(uint8_t byte) -> std::pair<uint1
 }
 }  // namespace
 
+void Tui::release_guest_keys() {
+    while (guest_held_key_count_ > 0) {
+        machine_.send_input_key(guest_held_keys_[--guest_held_key_count_], false);
+    }
+    guest_key_release_at_ = {};
+}
+
+void Tui::hold_guest_key(uint16_t keycode, bool shifted, bool control) {
+    std::array<uint16_t, 3> keys{};
+    size_t key_count = 0;
+    if (control) keys[key_count++] = 29;  // KEY_LEFTCTRL
+    if (shifted) keys[key_count++] = 42;  // KEY_LEFTSHIFT
+    keys[key_count++] = keycode;
+
+    const bool same_keys =
+        key_count == guest_held_key_count_ &&
+        std::equal(keys.begin(), keys.begin() + key_count, guest_held_keys_.begin());
+    if (!same_keys) {
+        release_guest_keys();
+        for (size_t i = 0; i < key_count; ++i) {
+            guest_held_keys_[i] = keys[i];
+            machine_.send_input_key(keys[i], true);
+        }
+        guest_held_key_count_ = key_count;
+    }
+
+    // Terminals report key repeats as repeated key bytes, not key-up events. Keep the key
+    // down across those repeats so games can observe held movement keys between guest tics.
+    guest_key_release_at_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(180);
+}
+
 void Tui::write_guest_input(uint8_t byte) {
     const auto page = focused_page();
     // The display inspector is the explicit keyboard target for VGA guests. Every other focused
     // panel keeps the running guest's UART attached, so selecting a debugger view does not
     // silently discard terminal input.
     if (page != TuiRegPage::DISPLAY) {
+        release_guest_keys();
         if (machine_.uart_device()) {
             machine_.uart_device()->push_rx_byte(normalize_guest_terminal_byte(byte));
         }
@@ -2981,8 +3013,7 @@ void Tui::write_guest_input(uint8_t byte) {
     // control-character range below. Handle them first so Enter becomes KEY_ENTER
     // instead of Ctrl+M or Ctrl+J on guest keyboards.
     if (byte == '\r' || byte == '\n') {
-        machine_.send_input_key(28 /* KEY_ENTER */, true);
-        machine_.send_input_key(28 /* KEY_ENTER */, false);
+        hold_guest_key(28 /* KEY_ENTER */);
         return;
     }
 
@@ -2991,27 +3022,13 @@ void Tui::write_guest_input(uint8_t byte) {
             ascii_to_linux_keycode_and_shift(static_cast<uint8_t>('a' + byte - 1));
         (void)unused_shift;
         if (keycode != 0) {
-            machine_.send_input_key(29 /* KEY_LEFTCTRL */, true);
-            machine_.send_input_key(keycode, true);
-            machine_.send_input_key(keycode, false);
-            machine_.send_input_key(29 /* KEY_LEFTCTRL */, false);
+            hold_guest_key(keycode, false, true);
         }
         return;
     }
 
-    {
-        const auto [keycode, is_shift] = ascii_to_linux_keycode_and_shift(byte);
-        if (keycode != 0) {
-            if (is_shift) {
-                machine_.send_input_key(42 /* KEY_LEFTSHIFT */, true);
-            }
-            machine_.send_input_key(keycode, true);
-            machine_.send_input_key(keycode, false);
-            if (is_shift) {
-                machine_.send_input_key(42 /* KEY_LEFTSHIFT */, false);
-            }
-        }
-    }
+    const auto [keycode, is_shift] = ascii_to_linux_keycode_and_shift(byte);
+    if (keycode != 0) hold_guest_key(keycode, is_shift);
 }
 
 namespace {
@@ -3427,6 +3444,12 @@ auto Tui::poll_keyboard(uint8_t& byte_out) -> bool {
 }
 
 void Tui::update() {
+    if (guest_held_key_count_ != 0 &&
+        (paused_.load(std::memory_order_relaxed) || focused_page() != TuiRegPage::DISPLAY ||
+         std::chrono::steady_clock::now() >= guest_key_release_at_)) {
+        release_guest_keys();
+    }
+
     uint8_t byte = 0;
     while (poll_keyboard(byte)) {
         const InputContext context{
@@ -5026,20 +5049,16 @@ auto Tui::consume_control_sequence(uint8_t first_byte) -> bool {
     if (!paused_.load(std::memory_order_relaxed)) {
         if (focused_page() == TuiRegPage::DISPLAY) {
             if (esc_buf_ == "\033[A" || esc_buf_ == "\033OA") {
-                machine_.send_input_key(103 /* KEY_UP */, true);
-                machine_.send_input_key(103, false);
+                hold_guest_key(103 /* KEY_UP */);
                 return true;
             } else if (esc_buf_ == "\033[B" || esc_buf_ == "\033OB") {
-                machine_.send_input_key(108 /* KEY_DOWN */, true);
-                machine_.send_input_key(108, false);
+                hold_guest_key(108 /* KEY_DOWN */);
                 return true;
             } else if (esc_buf_ == "\033[C" || esc_buf_ == "\033OC") {
-                machine_.send_input_key(106 /* KEY_RIGHT */, true);
-                machine_.send_input_key(106, false);
+                hold_guest_key(106 /* KEY_RIGHT */);
                 return true;
             } else if (esc_buf_ == "\033[D" || esc_buf_ == "\033OD") {
-                machine_.send_input_key(105 /* KEY_LEFT */, true);
-                machine_.send_input_key(105, false);
+                hold_guest_key(105 /* KEY_LEFT */);
                 return true;
             }
         }

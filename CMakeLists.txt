@@ -357,6 +357,7 @@ target_include_directories(simrv-rtl-parity PRIVATE ${PROJECT_SOURCE_DIR}/includ
 target_link_libraries(simrv-rtl-parity PRIVATE simrv-runtime simrv-tooling ${CMAKE_DL_LIBS})
 simrv_apply_options(simrv-rtl-parity)
 set_property(TARGET simrv-rtl-parity PROPERTY INTERPROCEDURAL_OPTIMIZATION OFF)
+set_target_properties(simrv-rtl-parity PROPERTIES ENABLE_EXPORTS ON)
 if(SIMRV_ENABLE_LINUX_TOOLS AND UNIX)
   add_executable(simrv-buildroot-post-build src/tools/BuildrootPostBuild.cpp)
   target_include_directories(simrv-buildroot-post-build PRIVATE ${PROJECT_SOURCE_DIR}/include

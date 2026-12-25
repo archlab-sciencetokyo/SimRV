@@ -373,7 +373,12 @@ SimRV provides multiple seamless ways to load plugins:
    ```bash
    simrv --plugin mydevice=image.bin ...
    ```
-   SimRV automatically searches `./plugins/`, `<bindir>/plugins/`, `<bindir>/`, and `$SIMRV_PLUGIN_PATH`, matching `libsimrv-<name>.so`, `lib<name>.so`, or direct file paths.
+   SimRV automatically searches `./plugins/`, `.`, `<bindir>/plugins/`, `<bindir>/`,
+   `<bindir>/../plugins/`, `<bindir>/../lib/simrv/plugins/`, `<bindir>/../lib64/simrv/plugins/`,
+   `build/rv64-release/plugins/`, `build/rv32-release/plugins/`, `$SIMRV_PLUGIN_PATH`
+   (colon-separated), `/usr/local/lib/simrv/plugins/`, and `/usr/lib/simrv/plugins/`, matching
+   `libsimrv-<name>.so`, `lib<name>.so`, or direct file paths. CFU plugins (`--cfu-plugin` and
+   `[cfu] plugin = "..."`) use the exact same search path resolver.
 
 2. **Devicetree Compatible Auto-Discovery**:
    When guest device trees declare custom `/soc` nodes (such as `compatible = "vendor,my-device"`), SimRV automatically searches the plugin directories for a plugin matching the compatible string and attaches it without manual flags.
@@ -398,7 +403,7 @@ SimRV supports hardware accelerator instructions via the RISC-V Custom-0 (`0x0b`
 +---------+-------+-------+------+-------+-------+
 ```
 
-CFU behavior is dynamically extensible via shared library plugins loaded with `--cfu <path.so>`.
+CFU behavior is dynamically extensible via shared library plugins loaded with `--cfu-plugin <path.so>` (or `[cfu] plugin = "<name>"` in a `.cfg` file).
 
 ### SimRV CFU Plugin ABI v2
 
@@ -453,6 +458,24 @@ find_package(SimRV 3.0 CONFIG REQUIRED COMPONENTS Development)
 add_library(my-plugin SHARED my_plugin.c)
 target_link_libraries(my-plugin PRIVATE SimRV::simrv-devel)
 ```
+
+#### Out-of-Tree Requirements, Running, and Cleanup
+
+- **Requirements**: CMake 3.20+ (3.25+ for C++23 plugin bundles), a C11/C++23 compiler matching SimRV
+  (GCC 16+ or Clang 22+ for C++23 plugins), and an installed `simrv-devel` package (or a SimRV
+  prefix installed with `cmake --install <simrv-build> --prefix "$HOME/.local"`).
+- **Target choice**: Link pure C/C++ device and CFU plugins against `SimRV::devel`
+  (`SimRV::simrv-devel`) so the static simulator runtime is not duplicated inside each `.so`. Link
+  RTL parity target plugins against `SimRV::runtime` and `SimRV::devel`.
+- **Running out-of-tree plugin bundles**: When a `.cfg` file references plugins by short name
+  (such as `device = "my-device"` or `plugin = "my-cfu"`), set `SIMRV_PLUGIN_PATH` to the
+  directory containing the built `.so` files:
+  ```bash
+  SIMRV_PLUGIN_PATH=./build-plugins/plugins simrv --config ./my-platform.cfg -m firmware.elf
+  ```
+- **Cleanup**: Delete the out-of-tree build directory (`rm -rf ./build-plugins`) and, if you
+  installed plugins or SimRV headers into a local prefix, remove the installed files recorded by
+  CMake (`xargs -r rm -f < ./build-plugins/install_manifest.txt`).
 
 ---
 
