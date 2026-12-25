@@ -76,7 +76,9 @@ auto TemplatedBus<Spec>::enqueue_request(const TlChannelA& req, bool source_rese
                              bus_protocol_name(Spec.protocol));
             return false;
         }
-        trace_axi_request(req, cycle_.load(std::memory_order_relaxed));
+        if constexpr (Spec.protocol != BusProtocol::Axi4) {
+            trace_axi_request(req, cycle_.load(std::memory_order_relaxed));
+        }
     }
 
     const bool data_port = (req.source & 1u) == static_cast<TlSourceId>(TlPort::Data);
@@ -426,7 +428,7 @@ void TemplatedBus<Spec>::process_request(const TimedRequest& request) {
         });
     }
 
-    if constexpr (Spec.is_axi()) {
+    if constexpr (Spec.is_axi() && Spec.protocol != BusProtocol::Axi4) {
         trace_axi_response(req, resp, current_cycle + response_latency - 1);
     }
 

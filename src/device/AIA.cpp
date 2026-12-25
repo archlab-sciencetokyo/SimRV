@@ -53,6 +53,9 @@ auto Imsic::csr_read(simrv::xlen::HartId hart_idx, uint32_t reg_idx) -> simrv::x
     if (h >= kMaxHarts) {
         return 0;
     }
+    const bool is_xlen64 = (machine_ != nullptr && h < machine_->num_harts())
+                               ? (machine_->hart(hart_idx).state().regs.xlen == 64)
+                               : simrv::xlen::kIsXLen64;
     const auto& file = files_[h];
     switch (reg_idx) {
         case 0x70:  // eidelivery
@@ -60,30 +63,19 @@ auto Imsic::csr_read(simrv::xlen::HartId hart_idx, uint32_t reg_idx) -> simrv::x
         case 0x72:  // eithreshold
             return file.eithreshold;
         case 0x80:  // eip0
-            return static_cast<simrv::xlen::Word>(file.eip & 0xffffffffULL);
+            return is_xlen64 ? static_cast<simrv::xlen::Word>(file.eip)
+                             : static_cast<simrv::xlen::Word>(file.eip & 0xffffffffULL);
         case 0x81:  // eip1
-            return static_cast<simrv::xlen::Word>(file.eip >> 32);
+            return is_xlen64 ? simrv::xlen::Word{0}
+                             : static_cast<simrv::xlen::Word>(file.eip >> 32);
         case 0xC0:  // eie0
-            return static_cast<simrv::xlen::Word>(file.eie & 0xffffffffULL);
+            return is_xlen64 ? static_cast<simrv::xlen::Word>(file.eie)
+                             : static_cast<simrv::xlen::Word>(file.eie & 0xffffffffULL);
         case 0xC1:  // eie1
-            return static_cast<simrv::xlen::Word>(file.eie >> 32);
-        case 0x44: {  // topei
-            if (file.eidelivery == 0) {
-                return 0;
-            }
-            const uint64_t active = file.eip & file.eie;
-            if (active == 0) {
-                return 0;
-            }
-            const auto id = static_cast<unsigned>(std::countr_zero(active));
-            if (id > 0 && id < kNumInterrupts) {
-                if (file.eithreshold == 0 || id < file.eithreshold) {
-                    return (static_cast<simrv::xlen::Word>(id) << 16) |
-                           static_cast<simrv::xlen::Word>(id);
-                }
-            }
-            return 0;
-        }
+            return is_xlen64 ? simrv::xlen::Word{0}
+                             : static_cast<simrv::xlen::Word>(file.eie >> 32);
+        case 0x44:  // legacy test hook for topei
+            return claim_top_ei(hart_idx, false);
         default:
             return 0;
     }
@@ -94,6 +86,9 @@ void Imsic::csr_write(simrv::xlen::HartId hart_idx, uint32_t reg_idx, simrv::xle
     if (h >= kMaxHarts) {
         return;
     }
+    const bool is_xlen64 = (machine_ != nullptr && h < machine_->num_harts())
+                               ? (machine_->hart(hart_idx).state().regs.xlen == 64)
+                               : simrv::xlen::kIsXLen64;
     auto& file = files_[h];
     switch (reg_idx) {
         case 0x70:  // eidelivery
@@ -105,26 +100,67 @@ void Imsic::csr_write(simrv::xlen::HartId hart_idx, uint32_t reg_idx, simrv::xle
             update_hart(hart_idx);
             break;
         case 0x80:  // eip0
-            file.eip =
-                (file.eip & 0xffffffff00000000ULL) | (static_cast<uint64_t>(val) & 0xffffffffULL);
+            if (is_xlen64) {
+                file.eip = static_cast<uint64_t>(val) & ~uint64_t{1};
+            } else {
+                file.eip = ((file.eip & 0xffffffff00000000ULL) |
+                            (static_cast<uint64_t>(val) & 0xffffffffULL)) &
+                           ~uint64_t{1};
+            }
             update_hart(hart_idx);
             break;
         case 0x81:  // eip1
-            file.eip = (file.eip & 0xffffffffULL) | (static_cast<uint64_t>(val) << 32);
-            update_hart(hart_idx);
+            if (!is_xlen64) {
+                file.eip = (file.eip & 0xffffffffULL) | (static_cast<uint64_t>(val) << 32);
+                update_hart(hart_idx);
+            }
             break;
         case 0xC0:  // eie0
-            file.eie =
-                (file.eie & 0xffffffff00000000ULL) | (static_cast<uint64_t>(val) & 0xffffffffULL);
+            if (is_xlen64) {
+                file.eie = static_cast<uint64_t>(val) & ~uint64_t{1};
+            } else {
+                file.eie = ((file.eie & 0xffffffff00000000ULL) |
+                            (static_cast<uint64_t>(val) & 0xffffffffULL)) &
+                           ~uint64_t{1};
+            }
             update_hart(hart_idx);
             break;
         case 0xC1:  // eie1
-            file.eie = (file.eie & 0xffffffffULL) | (static_cast<uint64_t>(val) << 32);
-            update_hart(hart_idx);
+            if (!is_xlen64) {
+                file.eie = (file.eie & 0xffffffffULL) | (static_cast<uint64_t>(val) << 32);
+                update_hart(hart_idx);
+            }
             break;
         default:
             break;
     }
+}
+
+auto Imsic::claim_top_ei(simrv::xlen::HartId hart_idx, bool clear) -> simrv::xlen::Word {
+    const size_t h = hart_idx.value();
+    if (h >= kMaxHarts) {
+        return 0;
+    }
+    auto& file = files_[h];
+    if (file.eidelivery == 0) {
+        return 0;
+    }
+    const uint64_t active = file.eip & file.eie;
+    if (active == 0) {
+        return 0;
+    }
+    const auto id = static_cast<unsigned>(std::countr_zero(active));
+    if (id == 0 || id >= kNumInterrupts) {
+        return 0;
+    }
+    if (file.eithreshold != 0 && id >= file.eithreshold) {
+        return 0;
+    }
+    if (clear) {
+        file.eip &= ~(uint64_t{1} << id);
+        update_hart(hart_idx);
+    }
+    return (static_cast<simrv::xlen::Word>(id) << 16) | static_cast<simrv::xlen::Word>(id);
 }
 
 void Imsic::trigger_msi(simrv::xlen::HartId hart_idx, simrv::xlen::InterruptSourceId interrupt_id) {
@@ -175,12 +211,13 @@ Aplic::Aplic(simrv::core::Machine* machine, Privilege priv, simrv::xlen::PhysAdd
 }
 
 void Aplic::reset() {
-    domaincfg_ = 0x100U;  // Default IE enabled
+    domaincfg_ = 0x80000100U;  // Bit 31 RO=1, Default IE enabled
     mmsiaddrcfg_ = 0;
     smsiaddrcfg_ = 0;
     sourcecfg_.fill(0);
     target_.fill(0);
     input_wires_.fill(false);
+    idcs_.fill(IdcState{});
     pending_ = 0;
     enabled_ = 0;
 }
@@ -234,6 +271,29 @@ auto Aplic::read32(simrv::memory::MmioOffset offset) -> uint32_t {
     if (offset >= 0x3004U && offset < 0x3004U + (kMaxSources * 4U)) {
         const size_t src = (offset - 0x3004U) / 4U + 1U;
         return target_[src];
+    }
+    if (offset == 0x3000U) {  // genmsi (Busy=0)
+        return 0;
+    }
+    if (offset >= 0x4000U && offset < 0x4000U + (Imsic::kMaxHarts * 32U)) {
+        const size_t idc = static_cast<size_t>((offset - 0x4000U) / 32U);
+        const uint32_t reg = static_cast<uint32_t>((offset.raw() - 0x4000U) % 32U);
+        if (idc < Imsic::kMaxHarts) {
+            switch (reg) {
+                case 0x00U:
+                    return idcs_[idc].idelivery;
+                case 0x04U:
+                    return idcs_[idc].iforce;
+                case 0x08U:
+                    return idcs_[idc].ithreshold;
+                case 0x18U:  // topi
+                    return compute_topi(idc, false);
+                case 0x1CU:  // claimi
+                    return compute_topi(idc, true);
+                default:
+                    return 0;
+            }
+        }
     }
     return 0;
 }
@@ -294,11 +354,19 @@ void Aplic::write32(simrv::memory::MmioOffset offset, uint32_t val) {
         }
     }
     if (offset == 0x0000U) {
-        domaincfg_ = val;
+        domaincfg_ = 0x80000000U | (val & 0x104U);
         update();
     } else if (offset >= 0x0004U && offset < 0x0004U + (kMaxSources * 4U)) {
         const size_t src = (offset - 0x0004U) / 4U + 1U;
-        sourcecfg_[src] = val;
+        const bool delegate = (val & 0x400U) != 0 && child_ != nullptr;
+        sourcecfg_[src] = delegate ? (0x400U | (val & 0x3FFU)) : (val & 0x7U);
+        if (delegate || (sourcecfg_[src] & 0x7U) == 0U || (sourcecfg_[src] & 0x7U) == 1U) {
+            pending_ &= ~(1ULL << src);
+            if (delegate) {
+                enabled_ &= ~(1ULL << src);
+            }
+            update();
+        }
     } else if (offset == 0x1bc0U) {
         mmsiaddrcfg_ = (mmsiaddrcfg_ & 0xffffffff00000000ULL) | static_cast<uint64_t>(val);
     } else if (offset == 0x1bc4U) {
@@ -313,8 +381,8 @@ void Aplic::write32(simrv::memory::MmioOffset offset, uint32_t val) {
     } else if (offset == 0x1c04U) {
         pending_ |= (static_cast<uint64_t>(val) << 32);
         update();
-    } else if (offset == 0x1cdcU) {  // setipnum
-        if (val > 0 && val < kMaxSources) {
+    } else if (offset == 0x1cdcU || offset == 0x2000U) {  // setipnum / setipnum_le
+        if (val > 0 && val < kMaxSources && (sourcecfg_[val] & 0x400U) == 0) {
             pending_ |= (1ULL << val);
             update();
         }
@@ -351,20 +419,121 @@ void Aplic::write32(simrv::memory::MmioOffset offset, uint32_t val) {
             enabled_ &= ~(1ULL << val);
             update();
         }
+    } else if (offset == 0x3000U) {  // genmsi
+        const bool msi_mode = (domaincfg_ & 0x04U) != 0;
+        if (msi_mode && imsic_ != nullptr) {
+            const size_t hart_idx = (val >> 18) & 0x3fffU;
+            const uint32_t eiid = val & 0x7ffU;
+            if (eiid > 0) {
+                imsic_->trigger_msi(simrv::xlen::HartId{static_cast<uint32_t>(hart_idx)},
+                                    simrv::xlen::InterruptSourceId{eiid});
+            }
+        }
     } else if (offset >= 0x3004U && offset < 0x3004U + (kMaxSources * 4U)) {
         const size_t src = (offset - 0x3004U) / 4U + 1U;
         target_[src] = val;
+    } else if (offset >= 0x4000U && offset < 0x4000U + (Imsic::kMaxHarts * 32U)) {
+        const size_t idc = static_cast<size_t>((offset - 0x4000U) / 32U);
+        const uint32_t reg = static_cast<uint32_t>((offset.raw() - 0x4000U) % 32U);
+        if (idc < Imsic::kMaxHarts) {
+            idcs_[idc].configured = true;
+            switch (reg) {
+                case 0x00U:
+                    idcs_[idc].idelivery = val & 1U;
+                    update();
+                    break;
+                case 0x04U:
+                    idcs_[idc].iforce = val & 1U;
+                    update();
+                    break;
+                case 0x08U:
+                    idcs_[idc].ithreshold = val & 0xffU;
+                    update();
+                    break;
+                default:
+                    break;
+            }
+        }
     }
 }
 
 void Aplic::set_irq(simrv::xlen::InterruptSourceId irq_source, bool active) {
-    if (irq_source > 0 && irq_source < kMaxSources) {
-        input_wires_[irq_source] = active;
+    if (irq_source == 0 || irq_source >= kMaxSources) {
+        return;
+    }
+    if ((sourcecfg_[irq_source] & 0x400U) != 0 && child_ != nullptr) {
+        child_->set_irq(irq_source, active);
+        return;
+    }
+    const uint32_t sm = sourcecfg_[irq_source] & 0x7U;
+    if (sm == 1U) {  // Detached
+        return;
+    }
+    const bool prev = input_wires_[irq_source];
+    input_wires_[irq_source] = active;
+    if (sm == 5U) {  // Edge0 (falling edge)
+        if (prev && !active) {
+            pending_ |= (1ULL << irq_source);
+        }
+    } else if (sm == 7U) {  // Level0 (active low)
+        if (!active) {
+            pending_ |= (1ULL << irq_source);
+        } else {
+            pending_ &= ~(1ULL << irq_source);
+        }
+    } else if (sm == 6U) {  // Level1 (active high)
+        if (active) {
+            pending_ |= (1ULL << irq_source);
+        } else {
+            pending_ &= ~(1ULL << irq_source);
+        }
+    } else {
         if (active) {
             pending_ |= (1ULL << irq_source);
         }
+    }
+    update();
+}
+
+auto Aplic::compute_topi(size_t hart_idx, bool claim) -> uint32_t {
+    if (hart_idx >= Imsic::kMaxHarts || (domaincfg_ & 0x100U) == 0 || (domaincfg_ & 0x04U) != 0) {
+        return 0;
+    }
+    const auto& idc = idcs_[hart_idx];
+    if (idc.configured && idc.idelivery == 0) {
+        return 0;
+    }
+    uint32_t best_src = 0;
+    uint32_t best_prio = 0xffU;
+    for (size_t src = 1; src < kMaxSources; ++src) {
+        if ((pending_ & (1ULL << src)) == 0 || (enabled_ & (1ULL << src)) == 0) {
+            continue;
+        }
+        const uint32_t tgt = target_[src];
+        const size_t target_hart = (tgt >> 18) & 0x3fffU;
+        if (target_hart != hart_idx) {
+            continue;
+        }
+        uint32_t prio = tgt & 0xffU;
+        if (prio == 0) {
+            prio = 1U;
+        }
+        if (idc.configured && idc.ithreshold != 0 && prio >= idc.ithreshold) {
+            continue;
+        }
+        if (best_src == 0 || prio < best_prio) {
+            best_src = static_cast<uint32_t>(src);
+            best_prio = prio;
+        }
+    }
+    if (best_src == 0) {
+        return 0;
+    }
+    if (claim) {
+        pending_ &= ~(1ULL << best_src);
         update();
     }
+    return (best_src << 16U) | best_prio;
 }
 
 void Aplic::update() {
@@ -412,8 +581,13 @@ void Aplic::update() {
 
     if (!msi_mode && target_sink != nullptr) {
         for (size_t h = 0; h < num_harts; ++h) {
+            bool assert_line = hart_asserted[h];
+            if (h < Imsic::kMaxHarts && idcs_[h].configured) {
+                assert_line = (idcs_[h].idelivery != 0) &&
+                              (idcs_[h].iforce != 0 || compute_topi(h, false) != 0);
+            }
             target_sink->set_hart_irq(simrv::xlen::HartId{static_cast<uint32_t>(h)},
-                                      core::InterruptType::External, priv_level, hart_asserted[h]);
+                                      core::InterruptType::External, priv_level, assert_line);
         }
     }
 }
