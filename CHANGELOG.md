@@ -5,6 +5,22 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v3.1.0-beta.1] — 2026-12-26
+
+- Add PIPT, VIPT, and VIVT L1 cache indexing/tagging configuration (`indexing = "pipt"|"vipt"|"vivt"`) with strongly typed `CacheLineTag` / `CacheTagKind` and `PhysAddr physical_line` metadata, zero-allocation VIPT synonym candidate iteration, dirty-line preservation on VIPT synonym relocation, VIPT/VIVT coherence probe and `zero_line` handling, and `(V)`/`(P)` tag domain display in the cache inspector.
+- Fix cycle-accurate (CA) pipeline consistency:
+  - Avoid bypassing `ICache` on non-coherent CA fetches (`FetchStage.cpp`).
+  - Flush younger in-flight pipeline stages on commit-time interrupts using an exact `trap_epoch_` counter instead of a next-PC heuristic, preserve `*pipe.retired` across commit-time interrupt resets, and guard fast-retire against pending H/VS interrupts.
+  - Flush `ICache` on TLB flushes when VIVT tagging is active and use privilege context bits rather than virtual-address sign bits in `DecodeCache::flush_user()` (fixes Sv32 user/supervisor aliasing).
+- Fix CFU and MMIO device consistency:
+  - Stop `CfuUnit::query_latency()` from invoking `execute()`/`execute64()` on plugins without a `query_latency` callback (preventing state mutation during issue), and add missing `<format>` include.
+  - Honor `TlChannelA::mask` on `PutPartialData` in `ExternalMmioDevice::handle_request()` and unify external capability adapters via `ExternalCapabilityDevice<HasFb, HasInput>`.
+  - Add `SimpleFramebufferMmio` for non-DRAM `simple-framebuffer` apertures and bound MMIO accesses to `size_`.
+- Complete AXI4, AIA, config, CLI, and TUI consistency fixes:
+  - Implement full AXI4 burst CPU requests (`process_axi4_request`), preserve 16-byte beat widths via `data_bytes`/`data_bytes_valid`, eliminate duplicate AXI4 request/response tracing, and wire `[axi] trace_axi` via `Bus::set_axi_trace_enabled()`.
+  - Wire AIA `miselect`/`mireg`, `siselect`/`sireg`, `vsiselect`/`vsireg`, `mtopei`, `stopei`, `vstopei`, APLIC delegation/`genmsi`/IDC handling, runtime XLEN handling in `Imsic::csr_read`/`csr_write` (fixing hosted-RV32), level-sensitive deassertion and `sourcecfg` pending clears in `Aplic`, and AIA FDT generation.
+  - Reject unknown cache `indexing` values in `CpuConfigParser`, replace magic setting indices in `SystemConfigModal` with `SettingIndex`, expand L2 backing up to 128 KiB (16-byte lines), and add the `simrv profile` host-profiler subcommand.
+
 ## [v3.0.0] — 2026-11-18
 
 - Promote SimRV 3.0.0 General Availability (GA): dual-width (RV32 / RV64) C++23 RISC-V simulator with interactive TUI workbench, classroom missions, GDB RSP, Spike lockstep, dynamic `.cfg` CPU/SoC/bus/pipeline models, external CFU/MMIO device/parity plugins, and native C++ tooling/packaging.
