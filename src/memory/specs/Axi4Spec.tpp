@@ -338,7 +338,9 @@ auto TemplatedBus<Spec>::send_ar(const Axi4Ar& ar) -> bool {
         if (ar.lock > 1 || (ar.lock != 0 && Spec.protocol != BusProtocol::Axi4) ||
             (ar.lock == 1 && exclusive_bytes == 0) ||
             !axi_burst_valid(ar.burst, ar.size, ar.len, spec_.max_burst_beats, spec_.supports_burst,
-                             spec_.beat_bytes, ar.addr, Spec.unified_write_address_data) ||
+                             spec_.beat_bytes, ar.addr,
+                             Spec.unified_write_address_data ||
+                                 Spec.protocol == BusProtocol::Axi4) ||
             !axi_id_fits(ar.id, spec_.id_width_bits) ||
             pending_ar_.size() >= spec_.max_outstanding) {
             return false;
@@ -357,7 +359,7 @@ void TemplatedBus<Spec>::produce_axi_read_beat() {
         const auto& ar = pending_ar_.front();
         const uint32_t beat_bytes = uint32_t{1} << ar.size;
         const uint32_t bus_bytes =
-            Spec.unified_write_address_data
+            (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
                 ? spec_.beat_bytes
                 : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
         const uint32_t total_beats = static_cast<uint32_t>(ar.len) + 1U;
@@ -377,7 +379,10 @@ void TemplatedBus<Spec>::produce_axi_read_beat() {
             if (bus_lane < sizeof(simrv::xlen::Word)) {
                 response.data |= static_cast<simrv::xlen::Word>(byte) << (bus_lane * 8U);
             }
-            if (bus_lane < response.data_bytes.size()) response.data_bytes[bus_lane] = byte;
+            if (bus_lane < response.data_bytes.size()) {
+                response.data_bytes[bus_lane] = byte;
+                if (bus_bytes > sizeof(simrv::xlen::Word)) response.data_bytes_valid = true;
+            }
         };
         if (machine_.ram_data() != nullptr &&
             geometry.contains(simrv::xlen::PhysAddr{beat_addr}, active_bytes)) {
@@ -467,7 +472,9 @@ auto TemplatedBus<Spec>::send_aw(const Axi4Aw& aw) -> bool {
         if (aw.lock > 1 || (aw.lock != 0 && Spec.protocol != BusProtocol::Axi4) ||
             (aw.lock == 1 && exclusive_bytes == 0) ||
             !axi_burst_valid(aw.burst, aw.size, aw.len, spec_.max_burst_beats, spec_.supports_burst,
-                             spec_.beat_bytes, aw.addr, Spec.unified_write_address_data) ||
+                             spec_.beat_bytes, aw.addr,
+                             Spec.unified_write_address_data ||
+                                 Spec.protocol == BusProtocol::Axi4) ||
             !axi_id_fits(aw.id, spec_.id_width_bits) ||
             pending_aw_.size() + pending_b_.size() >= spec_.max_outstanding) {
             return false;
@@ -524,7 +531,7 @@ void TemplatedBus<Spec>::process_axi_writes(size_t max_beats) {
                 bool well_formed = !early && pending_w_[expected - 1].last;
                 const uint32_t beat_bytes = uint32_t{1} << aw.size;
                 const uint32_t bus_bytes =
-                    Spec.unified_write_address_data
+                    (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
                         ? spec_.beat_bytes
                         : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
                 for (size_t i = 0; well_formed && i < expected; ++i) {
@@ -577,7 +584,7 @@ void TemplatedBus<Spec>::process_axi_writes(size_t max_beats) {
             pending_w_.erase(pending_w_.begin());
             const uint32_t beat_bytes = uint32_t{1} << aw.size;
             const uint32_t bus_bytes =
-                Spec.unified_write_address_data
+                (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
                     ? spec_.beat_bytes
                     : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
             const uint32_t expected_beats = static_cast<uint32_t>(aw.len) + 1U;
@@ -695,9 +702,16 @@ auto TemplatedBus<Spec>::axi_read(simrv::xlen::Address addr, uint8_t size_bytes,
             if (r.resp != AxiResp::Okay) worst = r.resp;
             const auto beat_addr =
                 axi_beat_address(addr, size_bytes, uint32_t{len} + 1U, AxiBurst::Incr, i);
-            const auto lane =
-                beat_addr % std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
-            out.push_back(r.data >> (lane * 8U));
+            const uint32_t bus_bytes =
+                (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
+                    ? spec_.beat_bytes
+                    : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
+            const auto lane = beat_addr % bus_bytes;
+            simrv::xlen::Word value = 0;
+            for (uint32_t b = 0; b < size_bytes; ++b) {
+                value |= static_cast<simrv::xlen::Word>(axi_read_byte(r, lane + b)) << (b * 8U);
+            }
+            out.push_back(value);
         }
         return {worst, out};
     }
@@ -733,10 +747,21 @@ auto TemplatedBus<Spec>::axi_write(simrv::xlen::Address addr,
             const auto beat_addr =
                 axi_beat_address(addr, size_bytes, static_cast<uint32_t>(data.size()),
                                  AxiBurst::Incr, static_cast<uint32_t>(i));
-            const auto lane =
-                beat_addr % std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
+            const uint32_t bus_bytes =
+                (Spec.unified_write_address_data || Spec.protocol == BusProtocol::Axi4)
+                    ? spec_.beat_bytes
+                    : std::min<uint32_t>(spec_.beat_bytes, sizeof(simrv::xlen::Word));
+            const auto lane = beat_addr % bus_bytes;
             const auto active_bytes = size_bytes - (beat_addr & (size_bytes - 1U));
-            w.data = data[i] << (lane * 8U);
+            if (bus_bytes > sizeof(simrv::xlen::Word)) {
+                w.data_bytes_valid = true;
+                for (uint32_t b = 0; b < active_bytes; ++b) {
+                    w.data_bytes[lane + b] =
+                        static_cast<simrv::xlen::Byte>((data[i] >> (b * 8U)) & 0xffU);
+                }
+            } else {
+                w.data = data[i] << (lane * 8U);
+            }
             w.strb = (strb & ((uint32_t{1} << active_bytes) - 1U)) << lane;
             w.last = (i + 1U == data.size());
             if (!send_w(w)) return AxiResp::Slverr;

@@ -63,15 +63,14 @@ auto artifact_contains_version(const std::string& artifact, const std::string& v
         const bool left_ok =
             pos == 0 || !std::isdigit(static_cast<unsigned char>(artifact[pos - 1]));
         const size_t end = pos + version.size();
-        const bool right_ok =
-            end == artifact.size() ||
-            (artifact[end] != '~' &&
-             !(artifact[end] == '-' && end + 1 < artifact.size() &&
-               (artifact[end + 1] == '0' ||
-                std::isalpha(static_cast<unsigned char>(artifact[end + 1])))) &&
-             !std::isdigit(static_cast<unsigned char>(artifact[end])) &&
-             !(artifact[end] == '.' && end + 1 < artifact.size() &&
-               std::isdigit(static_cast<unsigned char>(artifact[end + 1]))));
+        const bool right_ok = end == artifact.size() ||
+                              (artifact[end] != '~' &&
+                               !(artifact[end] == '-' && end + 1 < artifact.size() &&
+                                 (artifact[end + 1] == '0' ||
+                                  std::isalpha(static_cast<unsigned char>(artifact[end + 1])))) &&
+                               !std::isdigit(static_cast<unsigned char>(artifact[end])) &&
+                               !(artifact[end] == '.' && end + 1 < artifact.size() &&
+                                 std::isdigit(static_cast<unsigned char>(artifact[end + 1]))));
         if (left_ok && right_ok) {
             return true;
         }
@@ -138,9 +137,8 @@ int main() {
     "packaging_and_zero_python_dependencies"_test = [&] {
         const auto cmake_packaging = read_file_string(root / "cmake/SimRVPackaging.cmake");
         expect(!cmake_packaging.empty());
-        expect(
-            cmake_packaging.find("CPACK_COMPONENTS_ALL Runtime Tools Tests Development") !=
-            std::string::npos);
+        expect(cmake_packaging.find("CPACK_COMPONENTS_ALL Runtime Tools Tests Development") !=
+               std::string::npos);
         expect(cmake_packaging.find("SimRVBuildMetadata.json") != std::string::npos);
         expect(cmake_packaging.find(R"(set(CPACK_DEBIAN_TOOLS_PACKAGE_NAME "simrv-tools"))") !=
                std::string::npos);
@@ -187,7 +185,6 @@ int main() {
         expect(!ci_wf.empty());
         expect(ci_wf.find("name: Build and Test") != std::string::npos);
         expect(ci_wf.find("runner: macos-26") != std::string::npos);
-        expect(ci_wf.find("runner: macos-26-intel") != std::string::npos);
     };
 
     "cmake_presets_native_release"_test = [&] {

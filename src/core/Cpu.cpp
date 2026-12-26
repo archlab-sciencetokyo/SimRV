@@ -292,6 +292,7 @@ void CPU::plic_set_irq(simrv::xlen::IrqNumber irq_num, int state) {
 }
 
 void CPU::raise_exception(simrv::xlen::TrapCause cause, simrv::xlen::CsrValue tval) {
+    ++trap_epoch_;
     const auto old_virt = state_.virt;
     const auto old_xlen = state_.regs.xlen;
     const auto old_mstatus = state_.mstatus;

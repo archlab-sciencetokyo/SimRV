@@ -461,7 +461,8 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
             (ctx.padr2 == ctx.padr1 + 2) &&
             ((ctx.padr1.raw() & icache.line_mask()) <= (icache.line_bytes() - 4u));
         if (single_line) {
-            if (!machine.memory_.system_bus().has_coherence()) {
+            if (!machine.memory_.system_bus().has_coherence() &&
+                !machine.runtime_profile.is_cycle_mode()) {
                 const auto fetch_halfword =
                     [&](simrv::xlen::PhysAddr address,
                         simrv::xlen::VirtAddr vaddr) -> std::optional<uint16_t> {
@@ -621,7 +622,8 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
         auto fetch_halfword = [&](simrv::xlen::PhysAddr paddr,
                                   simrv::xlen::VirtAddr vaddr) -> std::optional<uint16_t> {
             uint16_t h_data = 0;
-            if (!machine.memory_.system_bus().has_coherence()) {
+            if (!machine.memory_.system_bus().has_coherence() &&
+                !machine.runtime_profile.is_cycle_mode()) {
                 if (machine.ram_view().contains(paddr, sizeof(uint16_t))) {
                     std::memcpy(&h_data, machine.ram_view().unchecked_ptr(paddr), sizeof(h_data));
                     return h_data;

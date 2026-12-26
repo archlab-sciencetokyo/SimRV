@@ -719,6 +719,7 @@ auto Machine::initialize() -> std::expected<void, std::string> {
     runtime_->aplic_s = std::make_unique<simrv::device::Aplic>(
         this, simrv::device::Aplic::Privilege::Supervisor, aplic_s_region->base,
         aplic_s_region->size, runtime_->imsic_s.get());
+    runtime_->aplic_m->set_child(runtime_->aplic_s.get());
     runtime_->aplic_m->set_act_test_hooks(config.execution.act_test_hooks);
     PlatformBuilder::compose(*this);
     for (const auto& device : simrv::core::SoCDeviceRegistry::resolve(config.soc)) {
