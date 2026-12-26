@@ -1861,8 +1861,10 @@ void Machine::run() {
         publish_lifecycle_event(LifecycleEventKind::Running);
     }
 
-    if (tui_enabled() && execution_state() != ExecutionState::Stepping) {
-        execution_state_.store(ExecutionState::Paused, std::memory_order_release);
+    if (tui_enabled()) {
+        auto expected = ExecutionState::Running;
+        execution_state_.compare_exchange_strong(expected, ExecutionState::Paused,
+                                                 std::memory_order_acq_rel);
     }
 
     // Start background TUI rendering and input thread if in TUI mode
@@ -1901,9 +1903,9 @@ void Machine::run() {
 
         if (is_paused() && !is_stepping()) {
             was_paused = true;
-            if (execution_state() != ExecutionState::Paused) {
-                execution_state_.store(ExecutionState::Paused, std::memory_order_release);
-            }
+            auto expected = ExecutionState::Running;
+            execution_state_.compare_exchange_strong(expected, ExecutionState::Paused,
+                                                     std::memory_order_acq_rel);
             if (telemetry_sink_) telemetry_sink_->set_sim_thread_sleeping(true);
             if (runtime_->gdb_stub) runtime_->gdb_stub->service_pending(*this);
             if (execution_state() != ExecutionState::Paused) continue;
