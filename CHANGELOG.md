@@ -15,6 +15,8 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - Honor `TlChannelA::mask` on `PutPartialData` in `ExternalMmioDevice::handle_request()` and unify external capability adapters while preserving exact `dynamic_cast` semantics.
   - Align AXI4 RV32 wide-beat lane/data-byte handling across all channel paths and eliminate duplicate coarse trace calls for `BusProtocol::Axi4`.
   - Use runtime hart XLEN in `Imsic::csr_read`/`csr_write` (hosted-RV32), clear level-sensitive `Aplic::set_irq()` sources on deassertion, wire APLIC delegation/`genmsi`/IDC and `mtopei`/`stopei`/`vstopei`, and allow `Smaia`/`Ssaia` access to `miselect`/`mireg`/`siselect`/`sireg`/`vsiselect`/`vsireg`.
+  - Fix H-extension interrupt compliance: stop gating `hip.VSEIP` (`hgeip[VGEIN]`) by `hgeie`, clear `hstatus.GVA`/`SPV` on traps into HS-mode from HS/U-mode, and index vectored `vstvec` delivery by `vscause` rather than the unmapped hypervisor cause.
+  - Update the ACT4 RVA23 qualification suite configuration to Sail `0.17.1` and current upstream UDB schemas.
 
 ## [v3.0.0] — 2026-11-18
 

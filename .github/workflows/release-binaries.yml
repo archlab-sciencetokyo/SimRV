@@ -104,9 +104,9 @@ jobs:
         with:
           path: |
             ${{ runner.temp }}/ruby-3.4.12
-            ${{ runner.temp }}/sail-riscv-0.16
+            ${{ runner.temp }}/sail-riscv-0.17.1
             ${{ runner.temp }}/act-venv
-          key: ${{ runner.os }}-${{ runner.arch }}-act4-static-ruby3.4.12-sail0.16-uv0.13.4-v1
+          key: ${{ runner.os }}-${{ runner.arch }}-act4-static-ruby3.4.12-sail0.17.1-uv0.13.4-v1
 
       - name: Restore ACT4 repo and package cache
         if: matrix.arch == 'rv64'
@@ -131,7 +131,7 @@ jobs:
             tests/act4/output/rva23s64/test_list.md
             tests/act4/output/rva23s64/simrv-act4-provenance.txt
             tests/act4/output/rva23s64/.simrv-act4-generated
-          key: ${{ runner.os }}-${{ runner.arch }}-act4-rva23s64-${{ steps.resolve-act4.outputs.revision }}-gcc15.2.0-sail0.16-${{ hashFiles('tests/act4/simrv-rva23s64/**') }}-v1
+          key: ${{ runner.os }}-${{ runner.arch }}-act4-rva23s64-${{ steps.resolve-act4.outputs.revision }}-gcc15.2.0-sail0.17.1-${{ hashFiles('tests/act4/simrv-rva23s64/**') }}-v1
 
       - name: Install ACT4 prerequisites
         if: matrix.arch == 'rv64'
@@ -153,17 +153,17 @@ jobs:
             "$RUNNER_TEMP/act-venv/bin/pip" install uv==0.13.4
           fi
           echo "$RUNNER_TEMP/act-venv/bin" >> "$GITHUB_PATH"
-          if ! find "$RUNNER_TEMP/sail-riscv-0.16" -type f -name sail_riscv_sim -executable -print -quit 2>/dev/null | grep -q .; then
+          if ! find "$RUNNER_TEMP/sail-riscv-0.17.1" -type f -name sail_riscv_sim -executable -print -quit 2>/dev/null | grep -q .; then
             sail_archive="$RUNNER_TEMP/sail-riscv-Linux-x86_64.tar.gz"
             curl --fail --location --retry 3 \
-              https://github.com/riscv/sail-riscv/releases/download/0.16/sail-riscv-Linux-x86_64.tar.gz \
+              https://github.com/riscv/sail-riscv/releases/download/0.17.1/sail-riscv-Linux-x86_64.tar.gz \
               --output "$sail_archive"
-            echo "f9bb8a32b8f3eddbdf69b3a29d96dff4ba1e77f45877165e0478418367da6bee  $sail_archive" \
+            echo "840cc6e51834ad9ef2906bb96f948aee6d5e18ddbe6d40fc30310c58b9d8893d  $sail_archive" \
               | sha256sum --check --status
-            mkdir -p "$RUNNER_TEMP/sail-riscv-0.16"
-            tar -xzf "$sail_archive" -C "$RUNNER_TEMP/sail-riscv-0.16"
+            mkdir -p "$RUNNER_TEMP/sail-riscv-0.17.1"
+            tar -xzf "$sail_archive" -C "$RUNNER_TEMP/sail-riscv-0.17.1"
           fi
-          sail_sim="$(find "$RUNNER_TEMP/sail-riscv-0.16" -type f -name sail_riscv_sim -print -quit)"
+          sail_sim="$(find "$RUNNER_TEMP/sail-riscv-0.17.1" -type f -name sail_riscv_sim -print -quit)"
           test -n "$sail_sim" && test -x "$sail_sim"
           dirname "$sail_sim" >> "$GITHUB_PATH"
           ln -sf /opt/riscv/bin/riscv-none-elf-gcc /usr/local/bin/riscv64-linux-gnu-gcc
@@ -197,8 +197,10 @@ jobs:
               "$RUNNER_TEMP/ruby-3.4.12/bin/gem" install bundler --version 4.0.24 \
                 --install-dir "$RUNNER_TEMP/act-gems" --no-document
           fi
-          if ! (cd "$ACT_DIR/framework/src/act/data" && bundle check >/dev/null 2>&1); then
-            (cd "$ACT_DIR/framework/src/act/data" && bundle install)
+          if [[ -f "$ACT_DIR/framework/src/act/data/Gemfile" ]]; then
+            if ! (cd "$ACT_DIR/framework/src/act/data" && bundle check >/dev/null 2>&1); then
+              (cd "$ACT_DIR/framework/src/act/data" && bundle install)
+            fi
           fi
 
       - name: Generate and run full RVA23 ACT4 suite
