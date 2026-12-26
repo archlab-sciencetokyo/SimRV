@@ -48,7 +48,7 @@ Download the portable archive or native package bundle from
 ### 1. Build from Source
 
 Linux release archives target x86-64 and AArch64, including 64-bit Raspberry Pi OS. Native macOS
-source builds are smoke-tested on macOS 26 for Apple silicon and Intel, but macOS packages are not
+source builds are smoke-tested on macOS 26 for Apple silicon, but macOS packages are not
 published yet. VirtIO-FS directory sharing remains Linux-only. User-mode networking uses libslirp
 on Linux and macOS. SimRV relies on POSIX terminal I/O, file-descriptor, polling, and process APIs
 that Windows does not provide natively, so a native Windows port would require substantial rework.
