@@ -529,6 +529,11 @@ auto TrapController::dispatch_trap(CPU& cpu, const TrapDescriptor& desc) -> Trap
                 state.hstatus &= ~(simrv::xlen::CsrValue{1} << 6U);
             }
             state.virt = false;
+        } else if (isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
+            // Traps into HS-mode from HS/U-mode must clear SPV and GVA (Privileged ISA 18.2.1).
+            constexpr simrv::xlen::CsrValue kGva = simrv::xlen::CsrValue{1} << 6U;
+            constexpr simrv::xlen::CsrValue kSpv = simrv::xlen::CsrValue{1} << 7U;
+            state.hstatus &= ~(kGva | kSpv);
         }
         if (isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
             const auto exception = trap_exception_code(effective_cause);
@@ -595,7 +600,8 @@ auto TrapController::dispatch_trap(CPU& cpu, const TrapDescriptor& desc) -> Trap
 
     state.priv = target_mode;
     state.update_xlen();
-    state.pc = calculate_trap_target(trap_vector, effective_cause);
+    const simrv::xlen::TrapCause target_cause = delegated_to_vs ? state.vscause : effective_cause;
+    state.pc = calculate_trap_target(trap_vector, target_cause);
     if (state.regs.xlen == 32) {
         state.canonicalize_pc();
     }
