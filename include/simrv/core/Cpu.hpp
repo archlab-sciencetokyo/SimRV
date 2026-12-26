@@ -210,7 +210,7 @@ struct alignas(128) ArchState {
         constexpr simrv::xlen::CsrValue kVgeinMask = simrv::xlen::CsrValue{0x3F} << 12U;
         const auto vgein = (hstatus & kVgeinMask) >> 12U;
         if (vgein == 0 || vgein >= sizeof(simrv::xlen::CsrValue) * 8U ||
-            ((hgeip & hgeie) & (simrv::xlen::CsrValue{1} << vgein)) == 0) {
+            (hgeip & (simrv::xlen::CsrValue{1} << vgein)) == 0) {
             return 0;
         }
         return simrv::xlen::CsrValue{1} << 10U;
