@@ -10,4 +10,7 @@ inline constexpr const char* kProjectDescription = "@SIMRV_PROJECT_DESCRIPTION@"
 inline constexpr const char* kVersion = "@SIMRV_VERSION@";
 inline constexpr const char* kGitBranch = "@SIMRV_GIT_BRANCH@";
 inline constexpr const char* kGitSha = "@SIMRV_GIT_SHA@";
+inline constexpr const char* kCompiler = "@CMAKE_CXX_COMPILER_ID@";
+inline constexpr const char* kCompilerVersion = "@CMAKE_CXX_COMPILER_VERSION@";
+inline constexpr const char* kBuildType = "@CMAKE_BUILD_TYPE@";
 }  // namespace simrv::buildinfo

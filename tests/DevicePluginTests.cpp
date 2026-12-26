@@ -1210,6 +1210,58 @@ void test_memory_safety_audit_and_cxx_profiles() {
     TEST_CHECK(!pflash.load_image(tmp_elf_dir / "missing_pflash.bin"));
 }
 
+void test_external_mmio_put_partial_mask() {
+    struct PartialState {
+        std::array<uint8_t, 8> bytes{};
+        int calls = 0;
+    } state{};
+
+    SimRvExternalDevice desc{};
+    desc.api_version = SIMRV_EXTERNAL_DEVICE_API_VERSION;
+    desc.name = "partial-mask-dev";
+    desc.compatible = "test,partial-mask";
+    desc.default_base = 0x22000000;
+    desc.default_size = 0x100;
+    desc.read = [](void* ctx, uint64_t off, uint32_t sz, uint64_t* out) -> int {
+        auto* s = static_cast<PartialState*>(ctx);
+        if (off + sz > s->bytes.size()) return -1;
+        uint64_t val = 0;
+        std::memcpy(&val, s->bytes.data() + off, sz);
+        *out = val;
+        return 0;
+    };
+    desc.write = [](void* ctx, uint64_t off, uint32_t sz, uint64_t val) -> int {
+        auto* s = static_cast<PartialState*>(ctx);
+        if (off + sz > s->bytes.size()) return -1;
+        std::memcpy(s->bytes.data() + off, &val, sz);
+        ++s->calls;
+        return 0;
+    };
+
+    simrv::core::Machine machine;
+    simrv::device::ExternalMmioDevice dev(&desc, &state, "partial-mask-dev",
+                                          simrv::xlen::PhysAddr{0x22000000}, 0x100, machine);
+    state.bytes = {0xAA, 0xBB, 0xCC, 0xDD, 0, 0, 0, 0};
+
+    simrv::memory::TlChannelA req{};
+    req.opcode = simrv::memory::TlOpcodeA::PutPartialData;
+    req.address = simrv::xlen::PhysAddr{0x22000000};
+    req.size = 2;     // 4-byte beat
+    req.mask = 0x05;  // only bytes 0 and 2 enabled
+    req.data = 0x44332211U;
+    simrv::memory::TlChannelD resp{};
+    TEST_CHECK(dev.handle_request(req, resp));
+    TEST_CHECK(!resp.denied);
+    TEST_CHECK(state.calls == 2);
+    TEST_CHECK(state.bytes[0] == 0x11 && state.bytes[1] == 0xBB && state.bytes[2] == 0x33 &&
+               state.bytes[3] == 0xDD);
+
+    // Invalid mask outside natural access window must be denied.
+    req.mask = 0x10;
+    TEST_CHECK(dev.handle_request(req, resp));
+    TEST_CHECK(resp.denied);
+}
+
 int main() {
     test_plugin_host_services_are_per_device();
     test_serial_plugin_replaces_builtin();
@@ -1226,6 +1278,7 @@ int main() {
     test_v1_compatibility();
     test_scaffolding_and_formalized_configs();
     test_external_mmio_bounds_and_dma_overflow();
+    test_external_mmio_put_partial_mask();
     test_ring_buffer_ethernet_subword_and_net_bounds();
     test_ring_buffer_ethernet_dhcp_round_trip();
     test_machine_reinitialize_and_reset_cleans_up_devices();

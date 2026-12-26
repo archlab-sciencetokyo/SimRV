@@ -600,21 +600,11 @@ auto TuiModal::submit(
             if (selected_preset != simrv::pipeline::CpuModelPreset::Custom) {
                 model = simrv::pipeline::make_cpu_model_preset(selected_preset);
             }
-            model.pipeline.pipeline_type = static_cast<simrv::pipeline::PipelineType>(
-                settings_draft_.sys_config.pipeline_type);
-            model.pipeline.mul_latency = settings_draft_.sys_config.mul_latency;
-            model.pipeline.div_latency = settings_draft_.sys_config.div_latency;
-            model.pipeline.fp_alu_latency = settings_draft_.sys_config.fp_alu_latency;
-            model.pipeline.fp_div_latency = settings_draft_.sys_config.fp_div_latency;
-            model.pipeline.csr_flush_penalty = settings_draft_.sys_config.csr_flush_penalty;
-            model.pipeline.fence_flush_penalty = settings_draft_.sys_config.fence_flush_penalty;
-            model.pipeline.enable_forwarding = settings_draft_.sys_config.enable_forwarding;
-            model.pipeline.branch_predictor.type =
-                static_cast<simrv::pipeline::BranchPredictorType>(
-                    settings_draft_.sys_config.bpred_type);
-            model.pipeline.branch_predictor.bht_entries = settings_draft_.sys_config.bht_entries;
-            model.pipeline.branch_predictor.btb_entries = settings_draft_.sys_config.btb_entries;
-            model.pipeline.branch_predictor.ras_entries = settings_draft_.sys_config.ras_entries;
+            if (settings_draft_.sys_config.cycle_accurate &&
+                !modals::SystemConfigModal::apply_to_model(settings_draft_.sys_config, model)) {
+                open_notice("SAVE FAILED", "The current CPU model settings are invalid.", true);
+                return false;
+            }
 
             const std::string model_name = std::filesystem::path(path).stem().string();
             if (simrv::core::save_cpu_config(path, model, model_name)) {

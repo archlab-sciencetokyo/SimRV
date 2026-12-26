@@ -19,9 +19,15 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include "simrv/core/BuildInfo.hpp"
+#include "simrv/util/Json.hpp"
+
 namespace {
+
+using simrv::util::Json;
 
 void print_help(const char* prog) {
     std::println("SimRV RVA23 Architecture Certification Test (ACT4) Runner");
@@ -36,7 +42,9 @@ void print_help(const char* prog) {
     std::println("  --timeout <SEC>       Timeout per test in seconds (default: 30)");
     std::println("  --max-failures <N>    Maximum failure details printed (default: 30)");
     std::println("  --filter <PATTERN>    Only run ELFs matching substring pattern");
+    std::println("  --mode <MODE>         instruction-fast (default) or cycle-accurate");
     std::println("  --compare-detailed-on-failure  Rerun failures in instruction-detailed mode");
+    std::println("  --version            Show SimRV version and exit");
     std::println("  -h, --help            Show this help message and exit");
 }
 
@@ -90,7 +98,7 @@ void print_failure_output(std::string_view heading, std::string_view output) {
 }
 
 auto run_single_test(const std::filesystem::path& simrv_bin, const std::filesystem::path& elf_path,
-                     unsigned int vlen, double timeout_sec, bool detailed = false) -> TestResult {
+                     unsigned int vlen, double timeout_sec, std::string_view mode) -> TestResult {
     TestResult res;
     res.name = elf_path.filename().string();
     res.path = elf_path.string();
@@ -122,9 +130,9 @@ auto run_single_test(const std::filesystem::path& simrv_bin, const std::filesyst
         std::string simrv_str = simrv_bin.string();
 
         std::vector<std::string> args{simrv_str};
-        if (detailed) {
+        if (mode != "instruction-fast") {
             args.emplace_back("--mode");
-            args.emplace_back("detailed");
+            args.emplace_back(mode);
         }
         args.insert(args.end(), {"--cli", "--baremetal", "--no-sbi", "--act-test-hooks", "--vlen",
                                  vlen_str, "-m", elf_str});
@@ -146,6 +154,7 @@ auto run_single_test(const std::filesystem::path& simrv_bin, const std::filesyst
     std::string output;
     std::array<char, 4096> buffer{};
     bool timed_out = false;
+    bool output_closed = false;
 
     while (true) {
         auto now = std::chrono::steady_clock::now();
@@ -156,13 +165,16 @@ auto run_single_test(const std::filesystem::path& simrv_bin, const std::filesyst
             break;
         }
 
-        ssize_t bytes = ::read(pipe_fd[0], buffer.data(), buffer.size());
-        if (bytes > 0) {
-            output.append(buffer.data(), static_cast<std::size_t>(bytes));
-        } else if (bytes == 0) {
-            break;  // EOF
-        } else if (errno != EAGAIN) {
-            break;
+        ssize_t bytes = 0;
+        if (!output_closed) {
+            bytes = ::read(pipe_fd[0], buffer.data(), buffer.size());
+            if (bytes > 0) {
+                output.append(buffer.data(), static_cast<std::size_t>(bytes));
+            } else if (bytes == 0) {
+                output_closed = true;
+            } else if (errno != EAGAIN && errno != EINTR) {
+                output_closed = true;
+            }
         }
 
         int status = 0;
@@ -173,6 +185,10 @@ auto run_single_test(const std::filesystem::path& simrv_bin, const std::filesyst
                 output.append(buffer.data(), static_cast<std::size_t>(bytes));
             }
             res.returncode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+            break;
+        }
+        if (waited < 0 && errno != EINTR) {
+            res.returncode = -1;
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -217,42 +233,57 @@ int main(int argc, char** argv) {
     std::string simrv_path;
     std::string report_path;
     std::string filter_pattern;
+    std::string mode = "instruction-fast";
     unsigned int jobs = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
     unsigned int vlen = 128;
     double timeout_sec = 30.0;
     std::size_t max_failures = 30;
     bool compare_detailed_on_failure = false;
 
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "-h" || arg == "--help") {
-            print_help(argv[0]);
-            return 0;
-        } else if (arg == "--elf-dir" && i + 1 < argc) {
-            elf_dir = argv[++i];
-        } else if (arg == "--simrv" && i + 1 < argc) {
-            simrv_path = argv[++i];
-        } else if (arg == "--report" && i + 1 < argc) {
-            report_path = argv[++i];
-        } else if ((arg == "--jobs" || arg == "-j") && i + 1 < argc) {
-            jobs = std::max(1u, static_cast<unsigned int>(std::stoul(argv[++i])));
-        } else if (arg == "--vlen" && i + 1 < argc) {
-            vlen = static_cast<unsigned int>(std::stoul(argv[++i]));
-        } else if (arg == "--timeout" && i + 1 < argc) {
-            timeout_sec = std::stod(argv[++i]);
-        } else if (arg == "--max-failures" && i + 1 < argc) {
-            max_failures = std::stoul(argv[++i]);
-        } else if (arg == "--filter" && i + 1 < argc) {
-            filter_pattern = argv[++i];
-        } else if (arg == "--compare-detailed-on-failure") {
-            compare_detailed_on_failure = true;
-        } else if (!arg.starts_with("-") && elf_dir.empty()) {
-            elf_dir = arg;
-        } else {
-            std::println(std::cerr, "Unknown argument: {}", arg);
-            print_help(argv[0]);
-            return 2;
+    try {
+        for (int i = 1; i < argc; ++i) {
+            std::string arg = argv[i];
+            if (arg == "-h" || arg == "--help") {
+                print_help(argv[0]);
+                return 0;
+            } else if (arg == "--version") {
+                std::println("simrv-act4-tests {}", simrv::buildinfo::kVersion);
+                return 0;
+            } else if (arg == "--elf-dir" && i + 1 < argc) {
+                elf_dir = argv[++i];
+            } else if (arg == "--simrv" && i + 1 < argc) {
+                simrv_path = argv[++i];
+            } else if (arg == "--report" && i + 1 < argc) {
+                report_path = argv[++i];
+            } else if ((arg == "--jobs" || arg == "-j") && i + 1 < argc) {
+                jobs = std::max(1u, static_cast<unsigned int>(std::stoul(argv[++i])));
+            } else if (arg == "--vlen" && i + 1 < argc) {
+                vlen = static_cast<unsigned int>(std::stoul(argv[++i]));
+            } else if (arg == "--timeout" && i + 1 < argc) {
+                timeout_sec = std::stod(argv[++i]);
+            } else if (arg == "--max-failures" && i + 1 < argc) {
+                max_failures = std::stoul(argv[++i]);
+            } else if (arg == "--filter" && i + 1 < argc) {
+                filter_pattern = argv[++i];
+            } else if (arg == "--mode" && i + 1 < argc) {
+                mode = argv[++i];
+                if (mode != "instruction-fast" && mode != "cycle-accurate") {
+                    std::println(std::cerr, "Invalid ACT execution mode: {}", mode);
+                    return 2;
+                }
+            } else if (arg == "--compare-detailed-on-failure") {
+                compare_detailed_on_failure = true;
+            } else if (!arg.starts_with("-") && elf_dir.empty()) {
+                elf_dir = arg;
+            } else {
+                std::println(std::cerr, "Unknown argument: {}", arg);
+                print_help(argv[0]);
+                return 2;
+            }
         }
+    } catch (const std::exception& error) {
+        std::println(std::cerr, "Invalid option value: {}", error.what());
+        return 2;
     }
 
     if (elf_dir.empty()) {
@@ -296,6 +327,7 @@ int main(int argc, char** argv) {
     std::println("  Total Tests      : {}", elfs.size());
     std::println("  Parallel Workers : {}", jobs);
     std::println("  VLEN             : {} bits", vlen);
+    std::println("  Execution mode   : {}", mode);
     std::println("  Per-test Timeout : {:.1f}s", timeout_sec);
 
     std::vector<TestResult> results(elfs.size());
@@ -310,9 +342,10 @@ int main(int argc, char** argv) {
             if (idx >= elfs.size()) break;
 
             const auto& elf = elfs[idx];
-            auto res = run_single_test(resolved_simrv, elf, vlen, timeout_sec);
+            auto res = run_single_test(resolved_simrv, elf, vlen, timeout_sec, mode);
             if (compare_detailed_on_failure && !res.passed) {
-                const auto detailed = run_single_test(resolved_simrv, elf, vlen, timeout_sec, true);
+                const auto detailed =
+                    run_single_test(resolved_simrv, elf, vlen, timeout_sec, "detailed");
                 res.detailed_rerun = true;
                 res.detailed_passed = detailed.passed;
                 res.detailed_timed_out = detailed.timed_out;
@@ -377,33 +410,41 @@ int main(int argc, char** argv) {
 
     if (!report_path.empty()) {
         std::ofstream report(report_path);
-        if (report.is_open()) {
-            report << "{\n";
-            report << std::format("  \"total\": {},\n", elfs.size());
-            report << std::format("  \"passed\": {},\n", pass_count.load());
-            report << std::format("  \"failed\": {},\n", fail_count.load());
-            report << std::format("  \"timeouts\": {},\n", timeout_count.load());
-            report << "  \"tests\": [\n";
-            for (std::size_t i = 0; i < results.size(); ++i) {
-                const auto& r = results[i];
-                report << "    {\n";
-                report << std::format("      \"name\": \"{}\",\n", r.name);
-                report << std::format("      \"status\": \"{}\",\n",
-                                      r.passed ? "PASS" : (r.timed_out ? "TIMEOUT" : "FAIL"));
-                if (r.detailed_rerun) {
-                    report << std::format(
-                        "      \"detailed_status\": \"{}\",\n",
-                        r.detailed_passed ? "PASS" : (r.detailed_timed_out ? "TIMEOUT" : "FAIL"));
-                } else {
-                    report << "      \"detailed_status\": null,\n";
-                }
-                report << std::format("      \"duration\": {:.3f}\n", r.duration_seconds);
-                report << std::format("    }}{}\n", (i + 1 < results.size()) ? "," : "");
-            }
-            report << "  ]\n";
-            report << "}\n";
-            std::println("  Report written to: {}", report_path);
+        if (!report.is_open()) {
+            std::println(std::cerr, "Could not open report file: {}", report_path);
+            return 1;
         }
+        Json tests = Json::array();
+        for (const auto& result : results) {
+            Json test{{"name", result.name},
+                      {"status", result.passed ? "PASS" : (result.timed_out ? "TIMEOUT" : "FAIL")},
+                      {"duration_seconds", result.duration_seconds}};
+            if (result.detailed_rerun) {
+                test["detailed_status"] = result.detailed_passed
+                                              ? "PASS"
+                                              : (result.detailed_timed_out ? "TIMEOUT" : "FAIL");
+            } else {
+                test["detailed_status"] = nullptr;
+            }
+            tests.push_back(std::move(test));
+        }
+        const Json document{{"schema_version", 1},
+                            {"timestamp_utc", simrv::util::utc_timestamp()},
+                            {"simrv_version", simrv::buildinfo::kVersion},
+                            {"git_branch", simrv::buildinfo::kGitBranch},
+                            {"git_sha", simrv::buildinfo::kGitSha},
+                            {"mode", mode},
+                            {"total", elfs.size()},
+                            {"passed", pass_count.load()},
+                            {"failed", fail_count.load()},
+                            {"timeouts", timeout_count.load()},
+                            {"tests", std::move(tests)}};
+        report << document.dump(2) << '\n';
+        if (!report) {
+            std::println(std::cerr, "Failed while writing report file: {}", report_path);
+            return 1;
+        }
+        std::println("  Report written to: {}", report_path);
     }
 
     return (fail_count.load() == 0 && timeout_count.load() == 0) ? 0 : 1;

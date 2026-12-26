@@ -29,7 +29,7 @@ Release qualification and verification tools have been rewritten as fast native 
 
 ### 4. Code Quality & Extension Verification
 
-- **`simrv-vector`** (Native C++): Automated runner for the RISC-V Vector (RVV 1.0) compliance test suite. Compiles generated vector tests with RISC-V GCC, converts with objcopy, extracts tohost addresses, and runs parallel validation on SimRV.
+- **`simrv-vector-tests`** (Native C++): Automated runner for the `chipsalliance/riscv-vector-tests` suite. Compiles generated vector tests with RISC-V GCC, converts with objcopy, extracts tohost addresses, and runs parallel validation on SimRV.
 - **`simrv-tools`**: Collects host-side scaffolding, mission, disk-image, and shell-completion commands outside the simulator runtime binary.
 - **`simrv --notices`**: Displays third-party open source licenses and attributions.
-- **`simrv-parity`**: Generic RTL parity and calibration runner. Load an optional target adapter using the versioned C ABI and use editable model `.cfg` files.
+- **`simrv-rtl-parity`**: Generic RTL parity and calibration runner. Load an optional target adapter using the versioned C ABI and use editable model `.cfg` files.

@@ -1254,8 +1254,9 @@ auto parse_command_line(std::span<char* const> args) -> std::expected<ParseResul
             continue;
         }
         // First positional argument encountered
-        if (s == "run" || s == "bench" || s == "mission" || s == "disk" || s == "scaffold" ||
-            s == "config" || s == "explain" || s == "doctor" || s == "completion" || s == "help") {
+        if (s == "run" || s == "bench" || s == "profile" || s == "mission" || s == "disk" ||
+            s == "scaffold" || s == "config" || s == "explain" || s == "doctor" ||
+            s == "completion" || s == "help") {
             subcmd_pos = i;
             subcmd = s;
         }
@@ -1265,6 +1266,42 @@ auto parse_command_line(std::span<char* const> args) -> std::expected<ParseResul
     if (subcmd_pos != 0) {
         if (subcmd == "doctor") {
             result.action = CliAction::Doctor;
+            return result;
+        }
+        if (subcmd == "profile") {
+            std::string adapter;
+            std::string output;
+            size_t separator = expanded_strings.size();
+            for (size_t i = subcmd_pos + 1; i < expanded_strings.size(); ++i) {
+                if (expanded_strings[i] == "--") {
+                    separator = i;
+                    break;
+                }
+                if (expanded_strings[i] == "--adapter" && i + 1 < expanded_strings.size()) {
+                    adapter = expanded_strings[++i];
+                } else if (expanded_strings[i] == "--output" && i + 1 < expanded_strings.size()) {
+                    output = expanded_strings[++i];
+                } else {
+                    return std::unexpected(std::format(
+                        "unknown profile option '{}'; use --adapter perf|callgrind --output FILE "
+                        "-- <simrv arguments>",
+                        expanded_strings[i]));
+                }
+            }
+            if (adapter != "perf" && adapter != "callgrind") {
+                return std::unexpected("profile requires --adapter perf or --adapter callgrind");
+            }
+            if (output.empty() || output == "-") {
+                return std::unexpected("profile requires --output FILE");
+            }
+            if (separator == expanded_strings.size() || separator + 1 == expanded_strings.size()) {
+                return std::unexpected("profile requires simulator arguments after '--'");
+            }
+            result.action = CliAction::HostProfile;
+            result.options.host_profile_adapter = std::move(adapter);
+            result.options.host_profile_output = std::move(output);
+            result.options.host_profile_arguments.assign(expanded_strings.begin() + separator + 1,
+                                                         expanded_strings.end());
             return result;
         }
         if (subcmd == "completion")
@@ -2215,6 +2252,8 @@ auto cli_short_flag_takes_argument(char c) -> bool {
     };
     const CommandHelp commands[] = {
         {"run [IMAGE]", "Execute a RISC-V ELF or OS image (default)"},
+        {"profile --adapter perf|callgrind --output FILE -- ARGS",
+         "Run SimRV under a host CPU profiler"},
         {"mission <FILE>", "Load classroom guidance for the interactive TUI"},
         {"config export-soc <PRESET> [FILE]", "Export the normalized SoC registry as JSON"},
         {"explain <QUERY>", "Explain an instruction, ISA extension, or architecture profile"},

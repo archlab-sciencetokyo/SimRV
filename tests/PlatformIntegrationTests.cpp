@@ -3572,6 +3572,84 @@ void test_aia_aplic_and_imsic() {
 
     assert((machine.cpu.state().mip & simrv::core::MipBit::Seip) != 0);
     assert((imsic_s.csr_read(simrv::xlen::HartId{0}, 0x44) & 0xffff) == 5);  // topei returns ID 5
+
+    // Machine-wired IMSIC CSRs (siselect/sireg, stopei, miselect/mireg, mtopei) and APLIC
+    // delegation
+    {
+        simrv::core::MachineConfig aia_cfg{};
+        const auto aia_spec = simrv::isa::parse_isa_spec((SIMRV_XLEN == 64) ? "rv64gch_smaia_ssaia"
+                                                                            : "rv32gch_smaia_ssaia")
+                                  .value();
+        aia_cfg.isa.isa_preset = aia_spec.misa_bits;
+        aia_cfg.isa.enabled_extensions = aia_spec.extension_set;
+        aia_cfg.soc.disable_unlisted_devices = true;
+        auto aia_uart = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Uart);
+        auto aia_imsic = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Imsic);
+        auto aia_aplic = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Aplic);
+        aia_cfg.soc.devices = {aia_uart, aia_imsic, aia_aplic};
+
+        simrv::core::Machine aia_machine(aia_cfg);
+        auto init_res = aia_machine.initialize();
+        if (!init_res.has_value()) {
+            std::cerr << "AIA machine init failed: " << init_res.error() << "\n";
+            std::abort();
+        }
+        auto check = [](bool cond, const char* msg) {
+            if (!cond) {
+                std::cerr << "AIA test failed: " << msg << "\n";
+                std::abort();
+            }
+        };
+        auto& hart0 = aia_machine.primary_hart();
+        hart0.state().priv = simrv::xlen::PrivilegeLevel::Supervisor;
+
+        // S-mode indirect IMSIC access via siselect / sireg
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x150U}, 0x70U).has_value(), "siselect 0x70");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x151U}, 1U).has_value(), "sireg eidelivery");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x150U}, 0xC0U).has_value(), "siselect 0xC0");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x151U}, 1U << 7U).has_value(), "sireg eie0");
+
+        // M-mode APLIC delegates source 7 to S-mode APLIC in MSI mode
+        check(aia_machine.aplic_m() != nullptr && aia_machine.aplic_s() != nullptr,
+              "aplic_m and aplic_s present");
+        check(
+            (aia_machine.aplic_m()->read32(simrv::memory::MmioOffset{0x0000U}) & 0x80000000U) != 0,
+            "aplic domaincfg bit 31 set");
+        aia_machine.aplic_m()->write32(simrv::memory::MmioOffset{0x0004U + 6U * 4U}, 0x400U);
+        aia_machine.aplic_s()->write32(simrv::memory::MmioOffset{0x0000U}, 0x104U);  // IE=1, DM=1
+        aia_machine.aplic_s()->write32(simrv::memory::MmioOffset{0x1e00U}, 1U << 7U);
+        aia_machine.aplic_s()->write32(simrv::memory::MmioOffset{0x3004U + 6U * 4U}, 7U);
+        aia_machine.set_platform_irq(7, true);
+        hart0.apply_pending_interrupt_lines(aia_machine);
+
+        check((hart0.state().mip & simrv::core::MipBit::Seip) != 0,
+              "seip asserted by aplic->imsic");
+        const auto stopei = hart0.read_csr(simrv::xlen::CsrNumber{0x15CU});
+        check(stopei.has_value() && (*stopei & 0xffffU) == 7U, "stopei returns 7");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x15CU}, 0U).has_value(), "stopei claim");
+        hart0.apply_pending_interrupt_lines(aia_machine);
+        check(hart0.read_csr(simrv::xlen::CsrNumber{0x15CU}).value() == 0U, "stopei cleared");
+        check((hart0.state().mip & simrv::core::MipBit::Seip) == 0, "seip cleared after claim");
+
+        // genmsi triggers MSI on S-mode IMSIC
+        aia_machine.aplic_s()->write32(simrv::memory::MmioOffset{0x3000U}, 7U);
+        check((hart0.read_csr(simrv::xlen::CsrNumber{0x15CU}).value() & 0xffffU) == 7U,
+              "genmsi triggers stopei 7");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x15CU}, 0U).has_value(), "genmsi claim");
+
+        // M-mode indirect IMSIC access + mtopei claim
+        hart0.state().priv = simrv::xlen::PrivilegeLevel::Machine;
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x350U}, 0x70U).has_value(), "miselect 0x70");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x351U}, 1U).has_value(), "mireg eidelivery");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x350U}, 0xC0U).has_value(), "miselect 0xC0");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x351U}, 1U << 3U).has_value(), "mireg eie0");
+        aia_machine.imsic_m()->write32(simrv::memory::MmioOffset{0x000U}, 3U);
+        check((hart0.read_csr(simrv::xlen::CsrNumber{0x35CU}).value() & 0xffffU) == 3U,
+              "mtopei returns 3");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x35CU}, 0U).has_value(), "mtopei claim");
+        check(hart0.read_csr(simrv::xlen::CsrNumber{0x35CU}).value() == 0U, "mtopei cleared");
+    }
+
     std::cout << "[PASS] test_aia_aplic_and_imsic\n";
 }
 

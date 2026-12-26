@@ -10,11 +10,6 @@ on:
       - '.github/workflows/docs.yml'
   pull_request:
     branches: [main, dev]
-    paths:
-      - 'docs/**'
-      - 'zensical.yml'
-      - '.github/requirements-docs.txt'
-      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:

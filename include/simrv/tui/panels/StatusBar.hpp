@@ -28,7 +28,8 @@ class StatusBar : public TuiWidget {
 
     void set_paused(bool paused) { paused_ = paused; }
     void set_status_override(const std::string& status) { status_override_ = status; }
-    void update_kips(uint64_t current_kips);
+    void update_throughput(uint64_t instructions_per_second, uint64_t cycles_per_second,
+                           double interval_cpi);
 
     void set_active_page(TuiRegPage page) { active_page_ = page; }
     void set_scroll_offset(int offset) { scroll_offset_ = offset; }
@@ -65,7 +66,9 @@ class StatusBar : public TuiWidget {
     int right_width_ = 0;
     framework::ColumnWidthOverrides column_width_overrides_ = framework::kNoColumnWidthOverrides;
 
-    uint64_t kips_ = 0;
+    uint64_t instructions_per_second_ = 0;
+    uint64_t cycles_per_second_ = 0;
+    double interval_cpi_ = 0.0;
 };
 
 }  // namespace simrv::tui

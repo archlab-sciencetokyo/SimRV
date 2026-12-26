@@ -554,7 +554,12 @@ void Machine::set_platform_irq(simrv::xlen::IrqNumber irq, bool asserted) {
     if (!runtime_) {
         return;
     }
-    runtime_->primary_cpu.plic_set_irq(irq, asserted);
+    if (SoCDeviceRegistry::enabled(config.soc, SoCDeviceKind::Plic)) {
+        runtime_->primary_cpu.plic_set_irq(irq, asserted);
+    }
+    if (SoCDeviceRegistry::enabled(config.soc, SoCDeviceKind::Aplic) && runtime_->aplic_m) {
+        runtime_->aplic_m->set_irq(static_cast<simrv::xlen::InterruptSourceId>(irq), asserted);
+    }
     bool changed = false;
     {
         std::scoped_lock lock(platform_irq_state_mutex_);
@@ -608,6 +613,22 @@ auto Machine::uart_device() noexcept -> simrv::device::SerialDevice* {
 
 auto Machine::uart_device() const noexcept -> const simrv::device::SerialDevice* {
     return runtime_->uart.get();
+}
+
+auto Machine::imsic_m() noexcept -> simrv::device::Imsic* {
+    return runtime_ ? runtime_->imsic_m.get() : nullptr;
+}
+
+auto Machine::imsic_s() noexcept -> simrv::device::Imsic* {
+    return runtime_ ? runtime_->imsic_s.get() : nullptr;
+}
+
+auto Machine::aplic_m() noexcept -> simrv::device::Aplic* {
+    return runtime_ ? runtime_->aplic_m.get() : nullptr;
+}
+
+auto Machine::aplic_s() noexcept -> simrv::device::Aplic* {
+    return runtime_ ? runtime_->aplic_s.get() : nullptr;
 }
 
 void Machine::advance_device_cycles(uint64_t cycles) {

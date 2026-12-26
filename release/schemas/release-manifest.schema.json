@@ -12,18 +12,19 @@
       "type": "object",
       "required": ["os", "architectures", "compilers"],
       "properties": {
-        "os": {"const": "Linux"},
-        "architectures": {"type": "array", "minItems": 1, "items": {"enum": ["x86_64", "aarch64"]}},
+        "os": {"type": "array", "minItems": 1, "items": {"enum": ["Linux", "macOS"]}},
+        "architectures": {"type": "array", "minItems": 1, "items": {"enum": ["x86_64", "aarch64", "arm64"]}},
         "compilers": {"type": "object", "additionalProperties": {"type": "string"}}
       }
     },
     "package_support": {
       "type": "object",
-      "required": ["rpm", "deb", "portable_static"],
+      "required": ["rpm", "deb", "portable_static", "macos"],
       "properties": {
         "rpm": {"type": "array", "minItems": 1, "items": {"type": "string"}},
         "deb": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-        "portable_static": {"type": "array", "minItems": 1, "items": {"type": "string"}}
+        "portable_static": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "macos": {"type": "array", "minItems": 1, "items": {"type": "string"}}
       }
     },
     "guest_profiles": {"type": "array", "minItems": 1, "items": {"type": "string"}},

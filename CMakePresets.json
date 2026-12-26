@@ -127,6 +127,23 @@
             }
         },
         {
+            "name": "rv64-pi5-dev",
+            "displayName": "RV64 Raspberry Pi 5 Fast Dev Release (Clang 22, Native, tmpfs)",
+            "inherits": "rv64-dev",
+            "binaryDir": "/tmp/simrv-pi5-dev",
+            "environment": {
+                "CCACHE_DIR": "/tmp/simrv-pi5-dev/.ccache",
+                "CCACHE_TEMPDIR": "/tmp/simrv-pi5-dev/.ccache-tmp",
+                "CCACHE_MAXSIZE": "1G"
+            },
+            "cacheVariables": {
+                "CMAKE_C_COMPILER": "clang-22",
+                "CMAKE_CXX_COMPILER": "clang++-22",
+                "SIMRV_NATIVE_HOST_OPTIMIZATIONS": "ON",
+                "SIMRV_USE_LIBCXX": "OFF"
+            }
+        },
+        {
             "name": "rv32-dev",
             "displayName": "RV32 Fast Dev Release (No LTO, -g1, Ninja)",
             "inherits": [
@@ -295,6 +312,18 @@
         {
             "name": "rv64-dev-gate",
             "configurePreset": "rv64-dev",
+            "output": {
+                "outputOnFailure": true
+            },
+            "filter": {
+                "include": {
+                    "label": "gate"
+                }
+            }
+        },
+        {
+            "name": "rv64-pi5-dev-gate",
+            "configurePreset": "rv64-pi5-dev",
             "output": {
                 "outputOnFailure": true
             },

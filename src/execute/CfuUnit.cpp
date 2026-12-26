@@ -6,6 +6,7 @@
 
 #include <dlfcn.h>
 
+#include <format>
 #include <utility>
 
 #include "simrv/core/Logger.hpp"
@@ -169,16 +170,9 @@ auto CfuUnit::query_latency(uint32_t funct7, uint32_t funct3) const -> simrv::xl
             uint32_t lat = plugin_->query_latency(funct7, funct3);
             return lat > 0 ? lat : 1;
         }
-        if (plugin_->api_version >= SIMRV_CFU_PLUGIN_API_VERSION && plugin_->execute64 != nullptr) {
-            uint32_t latency = 1;
-            plugin_->execute64(funct7, funct3, 0, 0, &latency);
-            return latency > 0 ? latency : 1;
-        }
-        if (plugin_->execute != nullptr) {
-            uint32_t latency = 1;
-            plugin_->execute(funct7, funct3, 0, 0, &latency);
-            return latency > 0 ? latency : 1;
-        }
+        // Never invoke execute()/execute64() here: querying latency must not mutate stateful
+        // plugins. Return the last observed execution latency (initialized to default_latency_).
+        return last_latency_ > 0 ? last_latency_ : default_latency_;
     }
     return default_latency_;
 }

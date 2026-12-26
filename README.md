@@ -74,12 +74,16 @@ Browse the **[SimRV stable documentation](https://archlab-sciencetokyo.github.io
 
 ## Installation
 
-Pre-built Linux release packages (`x86_64` RPM, DEB, and portable `x86_64`/`aarch64` musl archives) are published on [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases). Follow the **[installation guide](https://archlab-sciencetokyo.github.io/SimRV/stable/user/install/)** for package installation, upgrades, and source builds.
+Pre-built Linux artifacts include RPM and DEB bundles for `x86_64` and `aarch64`, plus static musl
+archives for both architectures. macOS release archives include the simulator and companion
+binaries for `arm64` and `x86_64`. Download them from [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases)
+and follow the **[installation guide](https://archlab-sciencetokyo.github.io/SimRV/stable/user/install/)**
+for installation, upgrades, and source builds.
 
 ### Supported Host Platforms
 
-- **Linux (`x86_64` and `aarch64`)**: Full support including portable static musl archives, RPM/DEB packages, VirtIO-FS, and `libslirp` user-mode networking.
-- **macOS (`arm64` and `x86_64`)**: Source builds supported (with `libslirp` networking; VirtIO-FS is Linux-only).
+- **Linux (`x86_64` and `aarch64`)**: Native RPM/DEB packages, portable static musl archives, VirtIO-FS, and `libslirp` user-mode networking.
+- **macOS (`arm64` and `x86_64`)**: Release archives and source builds, with `libslirp` networking; VirtIO-FS is Linux-only.
 - **Windows**: Supported via **WSL2** (native Windows is not supported due to POSIX terminal and process APIs).
 
 ### Building from Source
@@ -222,7 +226,7 @@ Use `--spike-bin` and `--spike-elf` to override the Spike binary or comparison E
 
 Following the 3.0.0 GA release, the 3.x series focuses on companion tooling, broader host coverage, cycle-accurate ISA qualification, and reproducible performance:
 
-- **3.1 Beta & Companion Binaries**: Dedicated polish for companion tools (`simrv-benchmark`, `simrv-tools`, `simrv-act`, `simrv-vector`, `simrv-parity`, `simrv-config-wizard`), including aligned setup vs. runtime benchmark timing, UTC timestamps + version metadata in JSON reports, Raspberry Pi 5 / ARM64 presets, and CI cycle-accurate smoke coverage (`3stage`/`5stage`).
+- **3.1 Beta & Companion Binaries**: Dedicated polish for companion tools (`simrv-benchmark`, `simrv-tools`, `simrv-act4-tests`, `simrv-vector-tests`, `simrv-rtl-parity`, `simrv-config-wizard`), including aligned benchmark timing, UTC timestamps + build metadata in JSON reports, AArch64 development presets, and CI cycle-accurate smoke coverage (`3stage`/`5stage`).
 - **Full Cycle-Accurate RVA23 Qualification**: Closing remaining cycle-mode ACT4 edge cases (`Ssnpm` pointer masking, two-stage translation, `S_Zicntr`) and qualifying multi-hart atomicity and wide-access fault precision for `Zacas` and `Zabha`.
 - **Optional RVA23 Extensions**: Expanding cycle-accurate and functional verification for optional U64/S64 expansions (`Svadu`, `Zfh`/`Zvfh`, vector cryptography) beyond the mandatory RVA23 baseline.
 - **Native Performance & RTL Parity**: Evaluating PGO/ThinLTO and host-tuned AArch64/x86_64 execution against Spike alongside expanded RTL parity and microarchitectural model presets.

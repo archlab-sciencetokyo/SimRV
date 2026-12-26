@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "simrv/core/Boot.hpp"
 #include "simrv/core/ExitCode.hpp"
@@ -29,6 +30,7 @@ enum class CliAction : uint8_t {
     DumpCpuModel,
     ExportSoCManifest,
     ShowThirdPartyNotices,
+    HostProfile,
 };
 enum class RequestedExecutionMode : uint8_t { Fast, Detailed, CycleAccurate };
 enum class ExplainQueryType : uint8_t { Auto, Instruction, Profile, Extension };
@@ -132,6 +134,9 @@ struct RuntimeOptions {
     std::optional<bool> bram_prewarm;
     uint64_t step_delay_us = 0;
     std::string explain_query;
+    std::string host_profile_adapter;
+    std::string host_profile_output;
+    std::vector<std::string> host_profile_arguments;
     ExplainQueryType explain_query_type = ExplainQueryType::Auto;
     unsigned int vlen = 0;
     uint32_t num_harts = 1;

@@ -13,6 +13,7 @@
 #include "simrv/memory/Bus.hpp"
 #include "simrv/memory/CoherenceHub.hpp"
 #include "simrv/memory/MemorySubsystem.hpp"
+#include "simrv/util/Json.hpp"
 
 namespace simrv::core {
 
@@ -79,50 +80,36 @@ auto take_stats_snapshot(const Machine& machine) -> MachineStatsSnapshot {
 }
 
 auto MachineStatsSnapshot::to_json() const -> std::string {
-    std::ostringstream ss;
-    ss << "{\n";
-    ss << std::format("  \"total_retired_instructions\": {},\n", total_retired_instructions);
-    ss << std::format("  \"total_cycles\": {},\n", total_cycles);
-    ss << std::format("  \"aggregate_ipc\": {:.4f},\n", aggregate_ipc);
-    ss << "  \"coherence\": {\n";
-    ss << std::format("    \"acquire\": {},\n", coherence_acq);
-    ss << std::format("    \"probe\": {},\n", coherence_probe);
-    ss << std::format("    \"release\": {},\n", coherence_release);
-    ss << std::format("    \"invalidation\": {}\n", coherence_invalidation);
-    ss << "  },\n";
-    ss << "  \"bus\": {\n";
-    ss << std::format("    \"delayed_requests\": {},\n", bus_delayed_requests);
-    ss << std::format("    \"contention_penalty_cycles\": {}\n", bus_contention_penalty);
-    ss << "  },\n";
-    ss << "  \"harts\": [\n";
-    for (size_t i = 0; i < harts.size(); ++i) {
-        const auto& h = harts[i];
-        ss << "    {\n";
-        ss << std::format("      \"hart_id\": {},\n", h.hart_id.raw());
-        ss << std::format("      \"retired_instructions\": {},\n", h.retired_instructions);
-        ss << std::format("      \"cycles\": {},\n", h.cycles);
-        ss << std::format("      \"ipc\": {:.4f},\n", h.ipc);
-        ss << "      \"icache\": {\n";
-        ss << std::format("        \"hits\": {},\n", h.icache_hits);
-        ss << std::format("        \"misses\": {},\n", h.icache_misses);
-        ss << std::format("        \"hit_rate_pct\": {:.2f}\n", h.icache_hit_rate);
-        ss << "      },\n";
-        ss << "      \"dcache\": {\n";
-        ss << std::format("        \"hits\": {},\n", h.dcache_hits);
-        ss << std::format("        \"misses\": {},\n", h.dcache_misses);
-        ss << std::format("        \"hit_rate_pct\": {:.2f}\n", h.dcache_hit_rate);
-        ss << "      },\n";
-        ss << "      \"branch_predictor\": {\n";
-        ss << std::format("        \"branches\": {},\n", h.branches);
-        ss << std::format("        \"hits\": {},\n", h.branch_hits);
-        ss << std::format("        \"misses\": {},\n", h.branch_misses);
-        ss << std::format("        \"accuracy_pct\": {:.2f}\n", h.branch_accuracy);
-        ss << "      }\n";
-        ss << "    }" << (i + 1 < harts.size() ? "," : "") << "\n";
+    simrv::util::Json hart_json = simrv::util::Json::array();
+    for (const auto& hart : harts) {
+        hart_json.push_back(simrv::util::Json{
+            {"hart_id", hart.hart_id.raw()},
+            {"retired_instructions", hart.retired_instructions},
+            {"cycles", hart.cycles},
+            {"ipc", hart.ipc},
+            {"icache", simrv::util::Json{{"hits", hart.icache_hits},
+                                         {"misses", hart.icache_misses},
+                                         {"hit_rate_pct", hart.icache_hit_rate}}},
+            {"dcache", simrv::util::Json{{"hits", hart.dcache_hits},
+                                         {"misses", hart.dcache_misses},
+                                         {"hit_rate_pct", hart.dcache_hit_rate}}},
+            {"branch_predictor", simrv::util::Json{{"branches", hart.branches},
+                                                    {"hits", hart.branch_hits},
+                                                    {"misses", hart.branch_misses},
+                                                    {"accuracy_pct", hart.branch_accuracy}}}});
     }
-    ss << "  ]\n";
-    ss << "}\n";
-    return ss.str();
+    const simrv::util::Json document{
+        {"total_retired_instructions", total_retired_instructions},
+        {"total_cycles", total_cycles},
+        {"aggregate_ipc", aggregate_ipc},
+        {"coherence", simrv::util::Json{{"acquire", coherence_acq},
+                                        {"probe", coherence_probe},
+                                        {"release", coherence_release},
+                                        {"invalidation", coherence_invalidation}}},
+        {"bus", simrv::util::Json{{"delayed_requests", bus_delayed_requests},
+                                  {"contention_penalty_cycles", bus_contention_penalty}}},
+        {"harts", std::move(hart_json)}};
+    return document.dump(2) + "\n";
 }
 
 auto MachineStatsSnapshot::to_string() const -> std::string {

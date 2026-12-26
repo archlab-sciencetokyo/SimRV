@@ -13,6 +13,7 @@
 #include "simrv/core/Cpu.hpp"
 #include "simrv/core/Machine.hpp"
 #include "simrv/core/Tracer.hpp"
+#include "simrv/device/AIA.hpp"
 #include "simrv/xlen/Constants.hpp"
 #include "simrv/xlen/ScalarTypes.hpp"
 
@@ -372,7 +373,8 @@ auto CsrFile::read_from_state(const ArchState& state, simrv::xlen::CsrNumber add
             rcsr = state.jvt;
             break;
         case csr_addr(Csr::Miselect):
-            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Smcsrind)) {
+            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Smcsrind) &&
+                !state.enabled_extensions.has(isa::MultiLetterExtension::Smaia)) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
             rcsr = state.miselect;
@@ -383,10 +385,22 @@ auto CsrFile::read_from_state(const ArchState& state, simrv::xlen::CsrNumber add
         case csr_addr(Csr::Mireg4):
         case csr_addr(Csr::Mireg5):
         case csr_addr(Csr::Mireg6): {
-            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Smcsrind)) {
+            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Mireg));
+            const bool allow_aia =
+                slot == 0 && state.enabled_extensions.has(isa::MultiLetterExtension::Smaia);
+            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Smcsrind) && !allow_aia) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
-            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Mireg));
+            if (slot == 0 && state.enabled_extensions.has(isa::MultiLetterExtension::Smaia) &&
+                state.miselect >= 0x70U && state.miselect <= 0xFFU) {
+                if (auto* imsic = (cpu != nullptr && cpu->machine() != nullptr)
+                                      ? cpu->machine()->imsic_m()
+                                      : nullptr;
+                    imsic != nullptr) {
+                    rcsr = imsic->csr_read(cpu->hart_id(), static_cast<uint32_t>(state.miselect));
+                    break;
+                }
+            }
             rcsr = 0;
             for (const auto& entry : state.mireg_bank) {
                 if (entry.valid && entry.select == state.miselect) {
@@ -397,7 +411,8 @@ auto CsrFile::read_from_state(const ArchState& state, simrv::xlen::CsrNumber add
             break;
         }
         case csr_addr(Csr::Siselect):
-            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind)) {
+            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+                !state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
             rcsr = state.virt ? state.vsiselect : state.siselect;
@@ -408,12 +423,25 @@ auto CsrFile::read_from_state(const ArchState& state, simrv::xlen::CsrNumber add
         case csr_addr(Csr::Sireg4):
         case csr_addr(Csr::Sireg5):
         case csr_addr(Csr::Sireg6): {
-            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind)) {
+            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Sireg));
+            const bool allow_aia =
+                slot == 0 && state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia);
+            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) && !allow_aia) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
-            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Sireg));
-            const auto& bank = state.virt ? state.vsireg_bank : state.sireg_bank;
             const auto sel = state.virt ? state.vsiselect : state.siselect;
+            if (slot == 0 && !state.virt &&
+                state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia) && sel >= 0x70U &&
+                sel <= 0xFFU) {
+                if (auto* imsic = (cpu != nullptr && cpu->machine() != nullptr)
+                                      ? cpu->machine()->imsic_s()
+                                      : nullptr;
+                    imsic != nullptr) {
+                    rcsr = imsic->csr_read(cpu->hart_id(), static_cast<uint32_t>(sel));
+                    break;
+                }
+            }
+            const auto& bank = state.virt ? state.vsireg_bank : state.sireg_bank;
             rcsr = 0;
             for (const auto& entry : bank) {
                 if (entry.valid && entry.select == sel) {
@@ -424,7 +452,8 @@ auto CsrFile::read_from_state(const ArchState& state, simrv::xlen::CsrNumber add
             break;
         }
         case csr_addr(Csr::Vsiselect):
-            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) ||
+            if ((!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+                 !state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) ||
                 !isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
@@ -436,11 +465,14 @@ auto CsrFile::read_from_state(const ArchState& state, simrv::xlen::CsrNumber add
         case csr_addr(Csr::Vsireg4):
         case csr_addr(Csr::Vsireg5):
         case csr_addr(Csr::Vsireg6): {
-            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) ||
+            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Vsireg));
+            const bool allow_aia =
+                slot == 0 && state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia);
+            if ((!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+                 !allow_aia) ||
                 !isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
-            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Vsireg));
             rcsr = 0;
             for (const auto& entry : state.vsireg_bank) {
                 if (entry.valid && entry.select == state.vsiselect) {
@@ -536,6 +568,36 @@ auto CsrFile::read_from_state(const ArchState& state, simrv::xlen::CsrNumber add
                     break;
                 }
             }
+            break;
+        }
+        case csr_addr(Csr::Mtopei): {
+            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Smaia)) {
+                return std::unexpected(ExceptionCode::IllegalInstruction);
+            }
+            auto* imsic =
+                (cpu != nullptr && cpu->machine() != nullptr) ? cpu->machine()->imsic_m() : nullptr;
+            rcsr = imsic != nullptr ? imsic->claim_top_ei(cpu->hart_id(), false) : 0;
+            break;
+        }
+        case csr_addr(Csr::Stopei): {
+            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) {
+                return std::unexpected(ExceptionCode::IllegalInstruction);
+            }
+            if (state.virt) {
+                rcsr = 0;
+                break;
+            }
+            auto* imsic =
+                (cpu != nullptr && cpu->machine() != nullptr) ? cpu->machine()->imsic_s() : nullptr;
+            rcsr = imsic != nullptr ? imsic->claim_top_ei(cpu->hart_id(), false) : 0;
+            break;
+        }
+        case csr_addr(Csr::Vstopei): {
+            if (!state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia) ||
+                !isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
+                return std::unexpected(ExceptionCode::IllegalInstruction);
+            }
+            rcsr = 0;
             break;
         }
         case csr_addr(Csr::Stopi): {
@@ -1298,7 +1360,8 @@ auto CsrFile::write(simrv::xlen::CsrNumber addr, simrv::xlen::CsrValue wdata)
             cpu_.state().jvt = wdata & ~static_cast<simrv::xlen::CsrValue>(0x3FU);
             break;
         case csr_addr(Csr::Miselect):
-            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Smcsrind)) {
+            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Smcsrind) &&
+                !cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Smaia)) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
             cpu_.state().miselect = wdata;
@@ -1309,11 +1372,23 @@ auto CsrFile::write(simrv::xlen::CsrNumber addr, simrv::xlen::CsrValue wdata)
         case csr_addr(Csr::Mireg4):
         case csr_addr(Csr::Mireg5):
         case csr_addr(Csr::Mireg6): {
-            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Smcsrind)) {
+            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Mireg));
+            const bool allow_aia =
+                slot == 0 && cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Smaia);
+            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Smcsrind) &&
+                !allow_aia) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
-            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Mireg));
             const auto sel = cpu_.state().miselect;
+            if (slot == 0 &&
+                cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Smaia) &&
+                sel >= 0x70U && sel <= 0xFFU) {
+                if (auto* imsic = cpu_.machine() != nullptr ? cpu_.machine()->imsic_m() : nullptr;
+                    imsic != nullptr) {
+                    imsic->csr_write(cpu_.hart_id(), static_cast<uint32_t>(sel), wdata);
+                    break;
+                }
+            }
             auto& bank = cpu_.state().mireg_bank;
             size_t target = 0;
             bool found = false;
@@ -1334,7 +1409,8 @@ auto CsrFile::write(simrv::xlen::CsrNumber addr, simrv::xlen::CsrValue wdata)
             break;
         }
         case csr_addr(Csr::Siselect):
-            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Sscsrind)) {
+            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+                !cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
             if (cpu_.state().virt) {
@@ -1349,11 +1425,23 @@ auto CsrFile::write(simrv::xlen::CsrNumber addr, simrv::xlen::CsrValue wdata)
         case csr_addr(Csr::Sireg4):
         case csr_addr(Csr::Sireg5):
         case csr_addr(Csr::Sireg6): {
-            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Sscsrind)) {
+            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Sireg));
+            const bool allow_aia =
+                slot == 0 && cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Ssaia);
+            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+                !allow_aia) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
-            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Sireg));
             const auto sel = cpu_.state().virt ? cpu_.state().vsiselect : cpu_.state().siselect;
+            if (slot == 0 && !cpu_.state().virt &&
+                cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Ssaia) &&
+                sel >= 0x70U && sel <= 0xFFU) {
+                if (auto* imsic = cpu_.machine() != nullptr ? cpu_.machine()->imsic_s() : nullptr;
+                    imsic != nullptr) {
+                    imsic->csr_write(cpu_.hart_id(), static_cast<uint32_t>(sel), wdata);
+                    break;
+                }
+            }
             auto& bank = cpu_.state().virt ? cpu_.state().vsireg_bank : cpu_.state().sireg_bank;
             size_t target = 0;
             bool found = false;
@@ -1374,7 +1462,8 @@ auto CsrFile::write(simrv::xlen::CsrNumber addr, simrv::xlen::CsrValue wdata)
             break;
         }
         case csr_addr(Csr::Vsiselect):
-            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) ||
+            if ((!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+                 !cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) ||
                 !isa::misa_has_extension(cpu_.state().misa, isa::IsaExtension::H)) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
@@ -1386,11 +1475,14 @@ auto CsrFile::write(simrv::xlen::CsrNumber addr, simrv::xlen::CsrValue wdata)
         case csr_addr(Csr::Vsireg4):
         case csr_addr(Csr::Vsireg5):
         case csr_addr(Csr::Vsireg6): {
-            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) ||
+            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Vsireg));
+            const bool allow_aia =
+                slot == 0 && cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Ssaia);
+            if ((!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+                 !allow_aia) ||
                 !isa::misa_has_extension(cpu_.state().misa, isa::IsaExtension::H)) {
                 return std::unexpected(ExceptionCode::IllegalInstruction);
             }
-            const auto slot = static_cast<size_t>(addr.value() - csr_addr(Csr::Vsireg));
             const auto sel = cpu_.state().vsiselect;
             auto& bank = cpu_.state().vsireg_bank;
             size_t target = 0;
@@ -1409,6 +1501,35 @@ auto CsrFile::write(simrv::xlen::CsrNumber addr, simrv::xlen::CsrValue wdata)
             bank[target].valid = true;
             bank[target].select = sel;
             bank[target].regs[slot] = wdata;
+            break;
+        }
+        case csr_addr(Csr::Mtopei): {
+            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Smaia)) {
+                return std::unexpected(ExceptionCode::IllegalInstruction);
+            }
+            if (auto* imsic = cpu_.machine() != nullptr ? cpu_.machine()->imsic_m() : nullptr;
+                imsic != nullptr) {
+                (void)imsic->claim_top_ei(cpu_.hart_id(), true);
+            }
+            break;
+        }
+        case csr_addr(Csr::Stopei): {
+            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) {
+                return std::unexpected(ExceptionCode::IllegalInstruction);
+            }
+            if (!cpu_.state().virt) {
+                if (auto* imsic = cpu_.machine() != nullptr ? cpu_.machine()->imsic_s() : nullptr;
+                    imsic != nullptr) {
+                    (void)imsic->claim_top_ei(cpu_.hart_id(), true);
+                }
+            }
+            break;
+        }
+        case csr_addr(Csr::Vstopei): {
+            if (!cpu_.state().enabled_extensions.has(isa::MultiLetterExtension::Ssaia) ||
+                !isa::misa_has_extension(cpu_.state().misa, isa::IsaExtension::H)) {
+                return std::unexpected(ExceptionCode::IllegalInstruction);
+            }
             break;
         }
         case csr_addr(Csr::Mnscratch):

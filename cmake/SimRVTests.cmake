@@ -627,7 +627,7 @@ if(BUILD_TESTING)
       add_test(
         NAME vector-suite
         COMMAND
-          $<TARGET_FILE:simrv-vector> --simrv
+          $<TARGET_FILE:simrv-vector-tests> --simrv
           $<TARGET_FILE:SimRV> --xlen ${SIMRV_XLEN} --gcc ${RISCV_GCC}
           --objcopy ${RISCV_OBJCOPY} --nm ${RISCV_NM} --work-dir
           ${CMAKE_CURRENT_BINARY_DIR}/vector-tests-gen --vector-tests-dir
@@ -639,7 +639,7 @@ if(BUILD_TESTING)
         add_test(
           NAME vector-suite-ca
           COMMAND
-            $<TARGET_FILE:simrv-vector> --simrv $<TARGET_FILE:SimRV>
+            $<TARGET_FILE:simrv-vector-tests> --simrv $<TARGET_FILE:SimRV>
             --xlen ${SIMRV_XLEN} --gcc ${RISCV_GCC} --objcopy ${RISCV_OBJCOPY}
             --nm ${RISCV_NM} --work-dir ${CMAKE_CURRENT_BINARY_DIR}/vector-tests-gen
             --vector-tests-dir ${SIMRV_VECTOR_TESTS_DIR} --mode cycle-accurate
@@ -670,7 +670,9 @@ if(BUILD_TESTING)
   target_compile_definitions(
     simrv-benchmark-tests
     PRIVATE TEST_BENCHMARK_ELF_PATH="${PROJECT_SOURCE_DIR}/examples/hello/build-rv${SIMRV_XLEN}/hello.elf"
+            TEST_SIMRV_EXECUTABLE="$<TARGET_FILE:SimRV>"
   )
+  add_dependencies(simrv-benchmark-tests SimRV)
 
   set(_consumer_cxx_flags "${CMAKE_CXX_FLAGS}")
   set(_consumer_exe_linker_flags "${CMAKE_EXE_LINKER_FLAGS}")

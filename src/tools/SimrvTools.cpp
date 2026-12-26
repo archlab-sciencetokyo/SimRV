@@ -2,6 +2,7 @@
 #include <print>
 #include <string_view>
 
+#include "simrv/core/BuildInfo.hpp"
 #include "simrv/util/MissionTools.hpp"
 #include "simrv/util/Scaffolding.hpp"
 #include "simrv/util/ShellCompletion.hpp"
@@ -20,6 +21,7 @@ void usage() {
         "  mission check <file.mission> | create <file.mission>\n"
         "  disk create <output.img> --kernel <BOOTRISCV64.EFI> [--rootfs FILE] [--size-mb MiB]\n"
         "  completion [bash|zsh|fish]");
+    std::println("  simrv-tools --version");
 }
 
 auto scaffold(int argc, char** argv) -> int {
@@ -101,6 +103,10 @@ auto disk(int argc, char** argv) -> int {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::println("simrv-tools {}", simrv::buildinfo::kVersion);
+        return 0;
+    }
     if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
         usage();
         return 0;

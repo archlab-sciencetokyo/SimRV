@@ -44,7 +44,7 @@ ELF_COUNT="$(find "$ACT_OUTPUT/elfs" -type f -name '*.elf' | wc -l)"
     "$(sha256sum "$PWD/tests/act4/simrv-rva23s64/test_config.yaml" | cut -d ' ' -f 1)"
 } > "$ACT_OUTPUT/simrv-act4-provenance.txt"
 
-simrv-act \
+simrv-act4-tests \
   --simrv build/rv64-debug/simrv \
   --elf-dir "$ACT_OUTPUT/elfs" \
   --report "$ACT_OUTPUT/simrv-report.json" \
@@ -62,6 +62,23 @@ hash in `simrv-act4-provenance.txt` beside the ELFs and report.
 The optional `--compare-detailed-on-failure` flag reruns failed ELFs without instruction batching.
 It helps separate issues in the fast path from behavior shared with instruction-detailed execution;
 the fast-mode result still determines the report totals and exit status.
+
+To run the same complete ACT corpus in cycle-accurate mode, use a separate report and a
+longer per-test timeout appropriate for the host:
+
+```sh
+simrv-act4-tests --simrv build/rv64-release/simrv --elf-dir "$ACT_OUTPUT/elfs" \
+  --mode cycle-accurate --timeout 120 --jobs 4 \
+  --report "$ACT_OUTPUT/simrv-ca-report.json"
+```
+
+The report records the execution mode. For the complete available `riscv-tests` ISA corpus
+on both three- and five-stage cycle pipelines, configure with
+`-DSIMRV_CA_FULL_ISA_TESTS=ON`, build, then run `ctest --test-dir <build> -L ca`.
+The registered corpus depends on the binaries present in `RISCV_TESTS_DIR` at configure time.
+When `SIMRV_VECTOR_TESTS_DIR` and a RISC-V toolchain are configured, the same option also
+registers `vector-suite-ca`. It runs the external vector suite with four workers and a
+120-second execution timeout per test.
 
 The generated Sail configuration fixes VLEN at 128 bits; the runner passes the
 same `--vlen 128` setting to SimRV. Generated ACT4 ELFs, logs, and reports stay

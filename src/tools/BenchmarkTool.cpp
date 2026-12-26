@@ -11,12 +11,16 @@
 #include <fstream>
 #include <iostream>
 #include <numeric>
+#include <optional>
 #include <print>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "simrv/core/BuildInfo.hpp"
 #include "simrv/util/BenchmarkRunner.hpp"
 #include "simrv/util/CliParser.hpp"
+#include "simrv/util/Json.hpp"
 
 namespace {
 
@@ -40,30 +44,65 @@ void print_help(const char* prog) {
     std::println("  --isa <ISA>           Guest ISA string override (e.g. rv64gc, rv64gcv)");
     std::println("  --vlen <N>            Vector register length in bits");
     std::println("  --json <PATH>         Export benchmark metrics to JSON file");
+    std::println("  --simrv <PATH>        SimRV executable for process-level comparisons");
+    std::println("  --cpu <N>             Pin both comparison processes to CPU N (Linux)");
+    std::println("  --version             Show SimRV version and exit");
+    std::println("  compare ... --allow-incompatible  Override report compatibility checks");
+    std::println("  compare ... --allow-mode-change   Compare standalone fast and CA reports");
     std::println("\nComparison Mode:");
     std::println("  compare <A> <B>       Compare two benchmark JSON outputs and compute speedup");
     std::println("\nGeneral Options:");
     std::println("  -h, --help            Show this help message and exit");
 }
 
-auto extract_json_number(const std::string& key, const std::string& text) -> double {
-    const auto property = std::format("\"{}\"", key);
-    const auto property_pos = text.find(property);
-    if (property_pos == std::string::npos) return 0.0;
-
-    const auto colon = text.find(':', property_pos + property.size());
-    if (colon == std::string::npos) return 0.0;
-    const auto number_pos = text.find_first_not_of(" \t\r\n", colon + 1);
-    if (number_pos == std::string::npos) return 0.0;
-
-    double value{};
-    const auto [end, error] =
-        std::from_chars(text.data() + number_pos, text.data() + text.size(), value);
-    if (error != std::errc{} || end == text.data() + number_pos) return 0.0;
-    return value;
+template <typename Unsigned>
+auto parse_unsigned(std::string_view text, Unsigned& value) -> bool {
+    if (text.empty()) return false;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    return error == std::errc{} && end == text.data() + text.size();
 }
 
-auto run_compare_mode(const std::string& file1, const std::string& file2) -> int {
+auto report_mips(const simrv::util::Json& document) -> std::optional<double> {
+    const simrv::util::Json* report = &document;
+    if (const auto simrv = document.find("simrv"); simrv != document.end()) {
+        if (!simrv->is_object()) return std::nullopt;
+        report = &*simrv;
+    }
+    const auto mips = report->find("mips");
+    if (mips == report->end()) return std::nullopt;
+
+    const simrv::util::Json* value = &*mips;
+    if (mips->is_object()) {
+        auto median = mips->find("median");
+        if (median != mips->end()) {
+            value = &*median;
+        } else {
+            auto mean = mips->find("mean");
+            if (mean == mips->end()) return std::nullopt;
+            value = &*mean;
+        }
+    }
+    if (!value->is_number()) return std::nullopt;
+    const double result = value->get<double>();
+    if (!std::isfinite(result) || result <= 0.0) return std::nullopt;
+    return result;
+}
+
+auto report_stat(const simrv::util::Json& document, std::string_view metric,
+                 std::string_view statistic) -> std::optional<double> {
+    const auto simrv = document.find("simrv");
+    if (simrv == document.end() || !simrv->is_object()) return std::nullopt;
+    const auto values = simrv->find(metric);
+    if (values == simrv->end() || !values->is_object()) return std::nullopt;
+    const auto value = values->find(statistic);
+    if (value == values->end() || !value->is_number()) return std::nullopt;
+    const double result = value->get<double>();
+    if (!std::isfinite(result) || result < 0.0) return std::nullopt;
+    return result;
+}
+
+auto run_compare_mode(const std::string& file1, const std::string& file2, bool allow_incompatible,
+                      bool allow_mode_change) -> int {
     std::ifstream in1(file1);
     std::ifstream in2(file2);
 
@@ -72,15 +111,72 @@ auto run_compare_mode(const std::string& file1, const std::string& file2) -> int
         return 1;
     }
 
-    std::string content1((std::istreambuf_iterator<char>(in1)), std::istreambuf_iterator<char>());
-    std::string content2((std::istreambuf_iterator<char>(in2)), std::istreambuf_iterator<char>());
-
-    double mips1 = extract_json_number("mean", content1);
-    double mips2 = extract_json_number("mean", content2);
-
-    if (mips1 <= 0.0 || mips2 <= 0.0) {
-        mips1 = extract_json_number("mips", content1);
-        mips2 = extract_json_number("mips", content2);
+    simrv::util::Json baseline;
+    simrv::util::Json candidate;
+    try {
+        baseline = simrv::util::Json::parse(in1);
+        candidate = simrv::util::Json::parse(in2);
+    } catch (const simrv::util::Json::parse_error& error) {
+        std::println(std::cerr, "Error: Invalid benchmark JSON: {}", error.what());
+        return 2;
+    }
+    const auto mips1 = report_mips(baseline);
+    const auto mips2 = report_mips(candidate);
+    if (!mips1 || !mips2) {
+        std::println(std::cerr,
+                     "Error: Benchmark reports must contain a positive simrv MIPS median or mean");
+        return 2;
+    }
+    bool compatible = false;
+    bool mode_comparison = false;
+    try {
+        const bool has_contract =
+            baseline.value("schema_version", 0) == 3 && candidate.value("schema_version", 0) == 3 &&
+            baseline.contains("contract") && candidate.contains("contract") &&
+            baseline["contract"].is_object() && candidate["contract"].is_object();
+        const auto baseline_hash = baseline.value("workload_sha256", std::string{});
+        const auto candidate_hash = candidate.value("workload_sha256", std::string{});
+        const auto baseline_host = baseline.value("host_fingerprint", std::string{});
+        const auto candidate_host = candidate.value("host_fingerprint", std::string{});
+        bool same_contract = false;
+        if (has_contract && allow_mode_change) {
+            auto baseline_contract = baseline["contract"];
+            auto candidate_contract = candidate["contract"];
+            const auto baseline_mode = baseline_contract.value("execution_mode", std::string{});
+            const auto candidate_mode = candidate_contract.value("execution_mode", std::string{});
+            const bool fast_ca_pair =
+                (baseline_mode == "fast" && candidate_mode == "cycle-accurate") ||
+                (baseline_mode == "cycle-accurate" && candidate_mode == "fast");
+            const bool standalone = !baseline.contains("spike") && !candidate.contains("spike") &&
+                                    baseline_contract.value("timing_scope", std::string{}) ==
+                                        "machine initialization and guest execution" &&
+                                    candidate_contract.value("timing_scope", std::string{}) ==
+                                        "machine initialization and guest execution";
+            baseline_contract.erase("execution_mode");
+            candidate_contract.erase("execution_mode");
+            same_contract = fast_ca_pair && standalone && baseline_contract == candidate_contract;
+            mode_comparison = same_contract;
+        } else if (has_contract) {
+            same_contract = baseline["contract"] == candidate["contract"];
+        }
+        compatible = has_contract && !baseline_hash.empty() && !baseline_host.empty() &&
+                     same_contract && baseline_hash == candidate_hash &&
+                     baseline_host == candidate_host;
+    } catch (const simrv::util::Json::type_error&) {
+        compatible = false;
+    }
+    if (!compatible && !allow_incompatible) {
+        if (allow_mode_change) {
+            std::println(std::cerr,
+                         "Error: --allow-mode-change requires standalone fast and "
+                         "cycle-accurate reports with all other workload and host metadata equal");
+        } else {
+            std::println(std::cerr,
+                         "Error: reports have different or missing workload, run, host, or schema "
+                         "metadata; use --allow-mode-change for standalone IA/CA reports or "
+                         "--allow-incompatible for exploratory comparison");
+        }
+        return 2;
     }
 
     std::println(
@@ -92,22 +188,30 @@ auto run_compare_mode(const std::string& file1, const std::string& file2) -> int
         "\033[0m");
     std::println("  Baseline  : {}", file1);
     std::println("  Candidate : {}", file2);
-
-    if (mips1 > 0.0 && mips2 > 0.0) {
-        double speedup = mips2 / mips1;
-        double delta_pct = (speedup - 1.0) * 100.0;
-        std::println("  Baseline Performance  : {:10.2f} MIPS", mips1);
-        std::println("  Candidate Performance : {:10.2f} MIPS", mips2);
-        std::println("  Speedup Ratio         : {:10.3f}x ({:+.2f}%)", speedup, delta_pct);
-
-        if (speedup >= 1.0) {
-            std::println("  Assessment            : \033[1;32mFASTER or EQUIVALENT\033[0m");
-        } else {
-            std::println("  Assessment            : \033[1;31mREGRESSION DETECTED\033[0m");
-        }
-    } else {
-        std::println("  Comparison metrics successfully parsed from input summaries.");
+    if (mode_comparison) {
+        std::println("  Comparison: standalone fast versus cycle-accurate mode");
     }
+    if (!compatible) std::println("  WARNING: incompatible reports explicitly allowed");
+
+    const double speedup = *mips2 / *mips1;
+    const double delta_pct = (speedup - 1.0) * 100.0;
+    std::println("  Baseline Performance  : {:10.2f} MIPS", *mips1);
+    std::println("  Candidate Performance : {:10.2f} MIPS", *mips2);
+    std::println("  Speedup Ratio         : {:10.3f}x ({:+.2f}%)", speedup, delta_pct);
+    const auto baseline_wall = report_stat(baseline, "wall_time_ms", "median");
+    const auto candidate_wall = report_stat(candidate, "wall_time_ms", "median");
+    if ((baseline_wall && *baseline_wall < 100.0) || (candidate_wall && *candidate_wall < 100.0)) {
+        std::println("  Note: sub-100 ms samples are sensitive to startup and host scheduling.");
+        std::println("        Increase workload duration for steadier throughput results.");
+    }
+    const auto baseline_cv = report_stat(baseline, "wall_time_ms", "cv_percent");
+    const auto candidate_cv = report_stat(candidate, "wall_time_ms", "cv_percent");
+    if ((baseline_cv && *baseline_cv > 5.0) || (candidate_cv && *candidate_cv > 5.0)) {
+        std::println(
+            "  Note: timing CV exceeds 5%; inspect host load and rerun before drawing"
+            " conclusions.");
+    }
+
     return 0;
 }
 
@@ -125,17 +229,40 @@ int main(int argc, char** argv) {
     }
 
     std::string first_arg = argv[1];
+    if (first_arg == "--version") {
+        std::println("simrv-benchmark {}", simrv::buildinfo::kVersion);
+        return 0;
+    }
     if (first_arg == "-h" || first_arg == "--help") {
         print_help(argv[0]);
         return 0;
     }
 
     if (first_arg == "compare") {
-        if (argc < 4) {
-            std::println(std::cerr, "Usage: {} compare <baseline.json> <candidate.json>", argv[0]);
+        bool allow_incompatible = false;
+        bool allow_mode_change = false;
+        std::vector<std::string> paths;
+        for (int i = 2; i < argc; ++i) {
+            if (std::string_view(argv[i]) == "--allow-incompatible")
+                allow_incompatible = true;
+            else if (std::string_view(argv[i]) == "--allow-mode-change")
+                allow_mode_change = true;
+            else
+                paths.emplace_back(argv[i]);
+        }
+        if (allow_incompatible && allow_mode_change) {
+            std::println(std::cerr,
+                         "Use either --allow-incompatible or --allow-mode-change, not both");
             return 2;
         }
-        return run_compare_mode(argv[2], argv[3]);
+        if (paths.size() != 2) {
+            std::println(std::cerr,
+                         "Usage: {} compare <baseline.json> <candidate.json> "
+                         "[--allow-incompatible | --allow-mode-change]",
+                         argv[0]);
+            return 2;
+        }
+        return run_compare_mode(paths[0], paths[1], allow_incompatible, allow_mode_change);
     }
 
     std::string elf_path;
@@ -144,6 +271,8 @@ int main(int argc, char** argv) {
     std::string spike_bin;
     bool enable_spike = false;
     bool enable_nanobench = false;
+    std::string simrv_binary;
+    std::optional<uint32_t> cpu_affinity;
     uint32_t runs = 5;
     uint32_t warmups = 1;
     uint64_t step_limit = 0;
@@ -157,21 +286,39 @@ int main(int argc, char** argv) {
             print_help(argv[0]);
             return 0;
         } else if (arg == "--runs" && i + 1 < argc) {
-            runs = static_cast<uint32_t>(std::stoul(argv[++i]));
+            if (!parse_unsigned(argv[++i], runs) || runs == 0) {
+                std::println(std::cerr, "--runs must be a positive integer");
+                return 2;
+            }
         } else if (arg == "--warmup" && i + 1 < argc) {
-            warmups = static_cast<uint32_t>(std::stoul(argv[++i]));
+            if (!parse_unsigned(argv[++i], warmups)) {
+                std::println(std::cerr, "--warmup must be a non-negative integer");
+                return 2;
+            }
         } else if (arg == "--json" && i + 1 < argc) {
             json_out = argv[++i];
+        } else if (arg == "--simrv" && i + 1 < argc) {
+            simrv_binary = argv[++i];
+        } else if (arg == "--cpu" && i + 1 < argc) {
+            uint32_t cpu = 0;
+            if (!parse_unsigned(argv[++i], cpu)) {
+                std::println(std::cerr, "--cpu must be a non-negative integer");
+                return 2;
+            }
+            cpu_affinity = cpu;
         } else if (arg == "--ca" || arg == "--cycle-accurate") {
             mode = simrv::util::RequestedExecutionMode::CycleAccurate;
         } else if (arg == "--mode" && i + 1 < argc) {
-            std::string mode_str = argv[++i];
+            const std::string mode_str = argv[++i];
             if (mode_str == "detailed") {
                 mode = simrv::util::RequestedExecutionMode::Detailed;
             } else if (mode_str == "cycle-accurate") {
                 mode = simrv::util::RequestedExecutionMode::CycleAccurate;
-            } else {
+            } else if (mode_str == "fast") {
                 mode = simrv::util::RequestedExecutionMode::Fast;
+            } else {
+                std::println(std::cerr, "Invalid benchmark mode: {}", mode_str);
+                return 2;
             }
         } else if (arg == "--nanobench") {
             enable_nanobench = true;
@@ -185,21 +332,46 @@ int main(int argc, char** argv) {
         } else if (arg == "--suite" && i + 1 < argc) {
             suite_name = argv[++i];
         } else if ((arg == "-e" || arg == "--limit" || arg == "--steps") && i + 1 < argc) {
-            step_limit = std::stoull(argv[++i]);
+            if (!parse_unsigned(argv[++i], step_limit)) {
+                std::println(std::cerr, "{} must be a non-negative integer", arg);
+                return 2;
+            }
         } else if (arg == "--isa" && i + 1 < argc) {
             isa_override = argv[++i];
         } else if (arg == "--vlen" && i + 1 < argc) {
-            vlen = static_cast<unsigned int>(std::stoul(argv[++i]));
+            if (!parse_unsigned(argv[++i], vlen) || vlen == 0) {
+                std::println(std::cerr, "--vlen must be a positive integer");
+                return 2;
+            }
         } else if (!arg.starts_with("-") && elf_path.empty()) {
             elf_path = arg;
+        } else {
+            std::println(std::cerr, "Unknown or incomplete option: {}", arg);
+            return 2;
         }
     }
 
+    if (enable_spike && isa_override.empty()) {
+        std::println(std::cerr,
+                     "--spike comparisons require --isa so SimRV and Spike use the same ISA.");
+        return 2;
+    }
+    if (cpu_affinity && !enable_spike) {
+        std::println(std::cerr, "--cpu is available only for process-level --spike comparisons");
+        return 2;
+    }
+#ifndef __linux__
+    if (cpu_affinity) {
+        std::println(std::cerr, "--cpu process affinity is supported only on Linux");
+        return 2;
+    }
+#endif
     if (enable_spike && spike_bin.empty()) {
         spike_bin = simrv::util::find_spike_binary();
         if (spike_bin.empty()) {
-            std::println(std::cerr, "Warning: Spike binary not found; proceeding with SimRV only.");
-            enable_spike = false;
+            std::println(std::cerr,
+                         "Error: Spike binary not found; cannot run requested comparison.");
+            return 1;
         }
     }
 
@@ -229,7 +401,16 @@ int main(int argc, char** argv) {
         opts.fn_benchmark_elf = resolved;
         opts.benchmark_runs = runs;
         opts.benchmark_warmups = warmups;
-        opts.benchmark_json_out = json_out;
+        if (!json_out.empty() && targets.size() > 1) {
+            const fs::path report_path(json_out);
+            opts.benchmark_json_out =
+                (report_path.parent_path() /
+                 (report_path.stem().string() + "-" + fs::path(resolved).stem().string() +
+                  report_path.extension().string()))
+                    .string();
+        } else {
+            opts.benchmark_json_out = json_out;
+        }
         opts.benchmark_spike_bin = enable_spike ? spike_bin : "";
         opts.benchmark_nanobench = enable_nanobench;
         opts.execution_mode = mode;
@@ -239,6 +420,23 @@ int main(int argc, char** argv) {
             opts.fincnt = step_limit;
         }
         opts.benchmark_isa_str = isa_override;
+        if (!simrv_binary.empty()) {
+            opts.benchmark_simrv_bin = simrv_binary;
+        } else {
+            const auto sibling = fs::absolute(argv[0]).parent_path() / "simrv";
+            if (fs::exists(sibling)) opts.benchmark_simrv_bin = sibling.string();
+        }
+        opts.benchmark_cpu_affinity = cpu_affinity;
+        if (!isa_override.empty()) {
+            const auto spec = simrv::isa::parse_isa_spec(isa_override);
+            if (!spec) {
+                std::println(std::cerr, "Invalid ISA string: {}", isa_override);
+                return 2;
+            }
+            opts.isa_spec = *spec;
+            opts.misa_override = true;
+            opts.misa_xlen = spec->xlen;
+        }
         opts.vlen = vlen;
 
         int res = simrv::util::run_benchmark(opts);

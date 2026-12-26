@@ -760,6 +760,21 @@ inline auto parse_cpu_config_stream(std::istream& stream, simrv::pipeline::CpuMo
                         static_cast<uint32_t>(std::stoul(std::string(val_str)));
                     continue;
                 }
+                if (key == "indexing") {
+                    if (detail::iequals(val_str, "vipt")) {
+                        config.instruction_cache.indexing =
+                            simrv::pipeline::CacheIndexingMode::Vipt;
+                    } else if (detail::iequals(val_str, "vivt")) {
+                        config.instruction_cache.indexing =
+                            simrv::pipeline::CacheIndexingMode::Vivt;
+                    } else if (detail::iequals(val_str, "pipt")) {
+                        config.instruction_cache.indexing =
+                            simrv::pipeline::CacheIndexingMode::Pipt;
+                    } else {
+                        return false;
+                    }
+                    continue;
+                }
             } else if (current_section == Section::DataCache) {
                 if (key == "capacity_bytes" || key == "capacity") {
                     config.data_cache.capacity_bytes =
@@ -784,6 +799,18 @@ inline auto parse_cpu_config_stream(std::istream& stream, simrv::pipeline::CpuMo
                 if (key == "miss_latency") {
                     config.data_cache.miss_latency =
                         static_cast<uint32_t>(std::stoul(std::string(val_str)));
+                    continue;
+                }
+                if (key == "indexing") {
+                    if (detail::iequals(val_str, "vipt")) {
+                        config.data_cache.indexing = simrv::pipeline::CacheIndexingMode::Vipt;
+                    } else if (detail::iequals(val_str, "vivt")) {
+                        config.data_cache.indexing = simrv::pipeline::CacheIndexingMode::Vivt;
+                    } else if (detail::iequals(val_str, "pipt")) {
+                        config.data_cache.indexing = simrv::pipeline::CacheIndexingMode::Pipt;
+                    } else {
+                        return false;
+                    }
                     continue;
                 }
             }
@@ -1557,6 +1584,13 @@ inline void serialize_cpu_config(const simrv::pipeline::CpuModelConfig& config, 
     out << "line_bytes = " << config.instruction_cache.line_bytes << "\n";
     out << "hit_latency = " << config.instruction_cache.hit_latency << "\n";
     out << "miss_latency = " << config.instruction_cache.miss_latency << "\n";
+    out << "indexing = \""
+        << (config.instruction_cache.indexing == simrv::pipeline::CacheIndexingMode::Vivt
+                ? "vivt"
+                : (config.instruction_cache.indexing == simrv::pipeline::CacheIndexingMode::Vipt
+                       ? "vipt"
+                       : "pipt"))
+        << "\"\n";
     out << "\n";
 
     if (config.instruction_front_cache.capacity_bytes != 0) {
@@ -1595,6 +1629,12 @@ inline void serialize_cpu_config(const simrv::pipeline::CpuModelConfig& config, 
     if (!config.data_cache.write_allocate) {
         out << "write_allocate = false\n";
     }
+    out << "indexing = \""
+        << (config.data_cache.indexing == simrv::pipeline::CacheIndexingMode::Vivt
+                ? "vivt"
+                : (config.data_cache.indexing == simrv::pipeline::CacheIndexingMode::Vipt ? "vipt"
+                                                                                          : "pipt"))
+        << "\"\n";
     out << "\n";
 
     out << "[interconnect]\n";

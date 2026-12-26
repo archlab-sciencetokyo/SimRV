@@ -13,10 +13,14 @@
 #include <string>
 #include <vector>
 
+#include "simrv/core/BuildInfo.hpp"
 #include "simrv/core/Logger.hpp"
 #include "simrv/rtl/ParityTarget.hpp"
+#include "simrv/util/Json.hpp"
 
 namespace {
+
+using simrv::util::Json;
 
 void print_help(const char* prog) {
     std::println("SimRV RTL Parity Evaluation Tool");
@@ -36,6 +40,7 @@ void print_help(const char* prog) {
         "  --tune                Auto-tune/calibrate configuration parameters against RTL");
     std::println("  --quick               Perform a quick, coarse-grained parameter grid search");
     std::println("  --apply               Apply optimal parameters back to the configuration file");
+    std::println("  --version             Show SimRV version and exit");
     std::println("  -h, --help            Show this help message and exit");
 }
 
@@ -78,6 +83,9 @@ int main(int argc, char** argv) {
         std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
             print_help(argv[0]);
+            return 0;
+        } else if (arg == "--version") {
+            std::println("simrv-rtl-parity {}", simrv::buildinfo::kVersion);
             return 0;
         } else if (arg == "--list-targets") {
             list_targets = true;
@@ -300,45 +308,48 @@ int main(int argc, char** argv) {
 
     if (!out_json.empty()) {
         std::ofstream json_file(out_json);
-        if (json_file.is_open()) {
-            json_file << "{\n";
-            json_file << std::format("  \"target\": \"{}\",\n", target->name());
-            json_file << "  \"metric\": \"mean absolute cycle-count percentage error; each "
-                         "benchmark is normalized by RTL cycles\",\n";
-            if (mape_complete) {
-                json_file << std::format("  \"mape\": {:.4f},\n", mape);
-            } else {
-                json_file << "  \"mape\": null,\n";
-            }
-            json_file << std::format("  \"passed\": {},\n", all_passed ? "true" : "false");
-            json_file << "  \"benchmarks\": {\n";
-            for (std::size_t i = 0; i < results.size(); ++i) {
-                const auto& r = results[i];
-                json_file << std::format("    \"{}\": {{\n",
-                                         r.benchmark_name ? r.benchmark_name : "unknown");
-                json_file << std::format("      \"simrv_cycles\": {},\n", r.simrv_cycles);
-                json_file << std::format("      \"rtl_cycles\": {},\n", r.rtl_cycles);
-                json_file << std::format("      \"simrv_instructions\": {},\n",
-                                         r.simrv_instructions);
-                json_file << std::format("      \"rtl_instructions\": {},\n", r.rtl_instructions);
-                if (r.rtl_cycles > 0 && r.simrv_cycles > 0) {
-                    const auto delta =
-                        static_cast<double>(r.simrv_cycles) - static_cast<double>(r.rtl_cycles);
-                    const auto error = std::abs(delta) / static_cast<double>(r.rtl_cycles) * 100.0;
-                    json_file << std::format("      \"cycle_delta\": {},\n",
-                                             static_cast<int64_t>(delta));
-                    json_file << std::format("      \"cycle_error_pct\": {:.4f},\n", error);
-                } else {
-                    json_file << "      \"cycle_delta\": null,\n";
-                    json_file << "      \"cycle_error_pct\": null,\n";
-                }
-                json_file << std::format("      \"matched\": {}\n", r.matched ? "true" : "false");
-                json_file << std::format("    }}{}\n", (i + 1 < results.size()) ? "," : "");
-            }
-            json_file << "  }\n";
-            json_file << "}\n";
-            std::println("  Summary written to: {}", out_json);
+        if (!json_file.is_open()) {
+            std::println(std::cerr, "Could not open summary file: {}", out_json);
+            return 1;
         }
+        Json benchmarks = Json::object();
+        for (const auto& result : results) {
+            Json benchmark{{"simrv_cycles", result.simrv_cycles},
+                           {"rtl_cycles", result.rtl_cycles},
+                           {"simrv_instructions", result.simrv_instructions},
+                           {"rtl_instructions", result.rtl_instructions},
+                           {"matched", result.matched}};
+            if (result.rtl_cycles > 0 && result.simrv_cycles > 0) {
+                const auto delta = static_cast<double>(result.simrv_cycles) -
+                                   static_cast<double>(result.rtl_cycles);
+                benchmark["cycle_delta"] = static_cast<int64_t>(delta);
+                benchmark["cycle_error_pct"] =
+                    std::abs(delta) / static_cast<double>(result.rtl_cycles) * 100.0;
+            } else {
+                benchmark["cycle_delta"] = nullptr;
+                benchmark["cycle_error_pct"] = nullptr;
+            }
+            const std::string name = result.benchmark_name ? result.benchmark_name : "unknown";
+            benchmarks[name] = std::move(benchmark);
+        }
+        Json document{{"schema_version", 1},
+                      {"timestamp_utc", simrv::util::utc_timestamp()},
+                      {"simrv_version", simrv::buildinfo::kVersion},
+                      {"git_branch", simrv::buildinfo::kGitBranch},
+                      {"git_sha", simrv::buildinfo::kGitSha},
+                      {"target", target->name()},
+                      {"metric",
+                       "mean absolute cycle-count percentage error; each benchmark is normalized "
+                       "by RTL cycles"},
+                      {"mape", mape_complete ? Json(mape) : Json(nullptr)},
+                      {"passed", all_passed},
+                      {"benchmarks", std::move(benchmarks)}};
+        json_file << document.dump(2) << '\n';
+        if (!json_file) {
+            std::println(std::cerr, "Failed while writing summary file: {}", out_json);
+            return 1;
+        }
+        std::println("  Summary written to: {}", out_json);
     }
 
     if (tune_mode) {

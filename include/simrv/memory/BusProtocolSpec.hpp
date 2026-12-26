@@ -99,6 +99,7 @@ inline constexpr BusProtocolSpec kDefaultAxi4Spec{
     .supports_atomics = false,
     .supports_coherence = false,
     .separate_write_response = true,
+    .supports_internal_atomics = true,
 };
 
 inline constexpr BusProtocolSpec kDefaultAxi4LiteSpec{
@@ -155,6 +156,10 @@ inline constexpr std::array<BusCatalogEntry, 6> kBusCatalog = {{
     if (!spec.is_axi()) return entry->spec == spec;
 
     auto baseline = spec;
+    if (spec.protocol == BusProtocol::Axi4) {
+        if (spec.beat_bytes != 4 && spec.beat_bytes != 8 && spec.beat_bytes != 16) return false;
+        baseline.beat_bytes = entry->spec.beat_bytes;
+    }
     baseline.max_outstanding = entry->spec.max_outstanding;
     baseline.id_width_bits = entry->spec.id_width_bits;
     baseline.max_burst_beats = entry->spec.max_burst_beats;

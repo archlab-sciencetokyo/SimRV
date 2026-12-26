@@ -155,6 +155,29 @@ simrv -m program.elf
 | `--version` | Display version and build information. |
 | `-h, --help` | Show full command-line help message. |
 
+### Host profiling
+
+Use `simrv profile` to run a normal SimRV command under a host CPU profiler. The `perf` adapter
+records sampled call stacks; the `callgrind` adapter records instruction costs for detailed
+call-tree analysis. These measure host execution time and work, not guest HPM events.
+
+```sh
+simrv profile --adapter perf --output /tmp/simrv.perf.data -- \
+  --cli --config ./my-platform.cfg \
+  --dtb ./platform.dtb \
+  -m ./guest.elf
+perf report -i /tmp/simrv.perf.data
+
+simrv profile --adapter callgrind --output /tmp/simrv.callgrind.out -- \
+  --cli --config ./my-platform.cfg \
+  --dtb ./platform.dtb \
+  -m ./guest.elf
+callgrind_annotate /tmp/simrv.callgrind.out
+```
+
+Profiling tools add overhead, especially Callgrind. Compare profiled runs only with runs using the
+same adapter and settings. Install `perf` or Valgrind separately on the host.
+
 `--log-format` controls simulator diagnostic messages only. JSON diagnostic output uses one record
 per line; `json-pretty` is intended for interactive inspection. It does not change the independent
 schemas or JSONL encoding of architectural trace artifacts.
@@ -588,12 +611,29 @@ The `simrv-benchmark` suite measures simulation throughput (KIPS/MIPS), memory f
 simrv-benchmark --suite realworld
 
 # Compare performance against Spike and export JSON metrics, including L1 cache statistics
-simrv-benchmark --suite realworld --spike "$(which spike)" --json results.json
+simrv-benchmark --suite realworld --spike "$(which spike)" \
+  --isa rv64gc_zicsr_zifencei_zicntr --json results.json
+
+# Benchmark IA and CA independently, then compare their throughput
+simrv-benchmark --mode fast --runs 5 --warmup 1 --limit 100000 workload.elf --json ia.json
+simrv-benchmark --mode cycle-accurate --runs 5 --warmup 1 --limit 100000 workload.elf --json ca.json
+simrv-benchmark compare ia.json ca.json --allow-mode-change
+
+# Compare process-level runs against Spike with an explicit shared ISA
+simrv-benchmark --suite realworld --spike "$(which spike)" \
+  --isa rv64gc_zicsr_zifencei_zicntr --json results.json
+
+# Compare saved SimRV reports
+simrv-benchmark compare baseline.json candidate.json
+simrv-benchmark compare baseline.json candidate.json --allow-incompatible
 ```
 
 The JSON report's `simrv.cache.available` field is `true` for cycle-accurate runs and `false`
 otherwise. Cache metric fields remain numeric in either case; interpret them only when `available`
 is `true`.
+
+For ACT4 and vector runner prerequisites and examples, see the
+[verification runner guide](verification.md).
 
 ---
 
