@@ -2,8 +2,8 @@
  * @file ReleaseCheck.cpp
  * @brief Native C++ release qualification and metadata verification utility for SimRV.
  */
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -96,9 +96,8 @@ auto artifact_contains_version(const std::string& artifact, const std::string& v
 auto json_contains_string(const Json& value, std::string_view expected) -> bool {
     if (value.is_string()) return value.get_ref<const std::string&>() == expected;
     if (value.is_array()) {
-        return std::ranges::any_of(value, [expected](const auto& child) {
-            return json_contains_string(child, expected);
-        });
+        return std::ranges::any_of(
+            value, [expected](const auto& child) { return json_contains_string(child, expected); });
     }
     if (value.is_object()) {
         return std::ranges::any_of(value.items(), [expected](const auto& item) {
@@ -172,12 +171,11 @@ void verify_metadata(const fs::path& root, const fs::path& manifest_override) {
     }
 
     // Required artifacts check
-    for (const auto& art : {"SimRV-linux-x86_64-v" + version + ".tar.gz",
-                            "SimRV-linux-aarch64-v" + version + ".tar.gz",
-                            "SimRV-macos-arm64-v" + version + ".tar.gz",
-                            "SimRV-macos-x86_64-v" + version + ".tar.gz",
-                            "SimRV-rpm-packages-v" + version + ".tar.gz",
-                            "SimRV-deb-packages-v" + version + ".tar.gz"}) {
+    for (const auto& art :
+         {"SimRV-linux-x86_64-v" + version + ".tar.gz",
+          "SimRV-linux-aarch64-v" + version + ".tar.gz",
+          "SimRV-macos-arm64-v" + version + ".tar.gz", "SimRV-rpm-packages-v" + version + ".tar.gz",
+          "SimRV-deb-packages-v" + version + ".tar.gz"}) {
         if (!artifact_contains_version(art, version)) {
             fail("artifact does not match version: " + art);
         }

@@ -551,8 +551,6 @@ jobs:
         include:
           - runner: macos-26
             arch: arm64
-          - runner: macos-26-intel
-            arch: x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve release version
@@ -952,7 +950,6 @@ jobs:
           cp staging/SimRV-linux-x86_64-v${VERSION}.tar.gz dist/
           cp staging/SimRV-linux-aarch64-v${VERSION}.tar.gz dist/
           cp staging/SimRV-macos-arm64-v${VERSION}.tar.gz dist/
-          cp staging/SimRV-macos-x86_64-v${VERSION}.tar.gz dist/
           test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 6
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

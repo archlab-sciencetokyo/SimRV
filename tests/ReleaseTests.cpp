@@ -63,15 +63,14 @@ auto artifact_contains_version(const std::string& artifact, const std::string& v
         const bool left_ok =
             pos == 0 || !std::isdigit(static_cast<unsigned char>(artifact[pos - 1]));
         const size_t end = pos + version.size();
-        const bool right_ok =
-            end == artifact.size() ||
-            (artifact[end] != '~' &&
-             !(artifact[end] == '-' && end + 1 < artifact.size() &&
-               (artifact[end + 1] == '0' ||
-                std::isalpha(static_cast<unsigned char>(artifact[end + 1])))) &&
-             !std::isdigit(static_cast<unsigned char>(artifact[end])) &&
-             !(artifact[end] == '.' && end + 1 < artifact.size() &&
-               std::isdigit(static_cast<unsigned char>(artifact[end + 1]))));
+        const bool right_ok = end == artifact.size() ||
+                              (artifact[end] != '~' &&
+                               !(artifact[end] == '-' && end + 1 < artifact.size() &&
+                                 (artifact[end + 1] == '0' ||
+                                  std::isalpha(static_cast<unsigned char>(artifact[end + 1])))) &&
+                               !std::isdigit(static_cast<unsigned char>(artifact[end])) &&
+                               !(artifact[end] == '.' && end + 1 < artifact.size() &&
+                                 std::isdigit(static_cast<unsigned char>(artifact[end + 1]))));
         if (left_ok && right_ok) {
             return true;
         }
@@ -108,8 +107,6 @@ int main() {
                std::string::npos);
         expect(manifest.find(std::string("SimRV-macos-arm64-v") + source_ver + ".tar.gz") !=
                std::string::npos);
-        expect(manifest.find(std::string("SimRV-macos-x86_64-v") + source_ver + ".tar.gz") !=
-               std::string::npos);
         expect(manifest.find(std::string("SimRV-rpm-packages-v") + source_ver + ".tar.gz") !=
                std::string::npos);
         expect(manifest.find(std::string("SimRV-deb-packages-v") + source_ver + ".tar.gz") !=
@@ -143,9 +140,8 @@ int main() {
     "packaging_and_zero_python_dependencies"_test = [&] {
         const auto cmake_packaging = read_file_string(root / "cmake/SimRVPackaging.cmake");
         expect(!cmake_packaging.empty());
-        expect(
-            cmake_packaging.find("CPACK_COMPONENTS_ALL Runtime Tools Tests Development") !=
-            std::string::npos);
+        expect(cmake_packaging.find("CPACK_COMPONENTS_ALL Runtime Tools Tests Development") !=
+               std::string::npos);
         expect(cmake_packaging.find("SimRVBuildMetadata.json") != std::string::npos);
         expect(cmake_packaging.find(R"(set(CPACK_DEBIAN_TOOLS_PACKAGE_NAME "simrv-tools"))") !=
                std::string::npos);
@@ -172,13 +168,13 @@ int main() {
         expect(release_wf.find("SimRV-rpm-packages-v${VERSION}.tar.gz") != std::string::npos);
         expect(release_wf.find("SimRV-deb-packages-v${VERSION}.tar.gz") != std::string::npos);
         expect(release_wf.find("SimRV-linux-aarch64-v${VERSION}.tar.gz") != std::string::npos);
-        expect(release_wf.find("SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}") !=
+        expect(release_wf.find(
+                   "SimRV-macos-${{ matrix.arch }}-v${{ steps.names.outputs.simrv_version }}") !=
                std::string::npos);
         expect(release_wf.find("RPM packages (${{ matrix.arch }})") != std::string::npos);
         expect(release_wf.find("DEB packages (${{ matrix.arch }})") != std::string::npos);
         expect(release_wf.find("simrv-tools simrv-tests") != std::string::npos);
-        expect(release_wf.find("Companion package removal left $path behind") !=
-               std::string::npos);
+        expect(release_wf.find("Companion package removal left $path behind") != std::string::npos);
         expect(release_wf.find("simrv-linux-builder-post-build") != std::string::npos);
         expect(release_wf.find("runner: ubuntu-24.04-arm") != std::string::npos);
         expect(release_wf.find("Guest architecture (${{ matrix.arch }})") != std::string::npos);
@@ -200,7 +196,6 @@ int main() {
         expect(!ci_wf.empty());
         expect(ci_wf.find("name: Build and Test") != std::string::npos);
         expect(ci_wf.find("runner: macos-26") != std::string::npos);
-        expect(ci_wf.find("runner: macos-26-intel") != std::string::npos);
     };
 
     "vector_runner_output_contract"_test = [&] {

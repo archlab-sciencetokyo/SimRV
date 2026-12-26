@@ -28,8 +28,7 @@
       "Debian 13"
     ],
     "macos": [
-      "macOS 26 (Apple silicon)",
-      "macOS 26 (Intel)"
+      "macOS 26 (Apple silicon)"
     ]
   },
   "guest_profiles": [
@@ -203,7 +202,6 @@
     "SimRV-linux-aarch64-v3.1.0-beta.1.tar.gz",
     "SimRV-rpm-packages-v3.1.0-beta.1.tar.gz",
     "SimRV-deb-packages-v3.1.0-beta.1.tar.gz",
-    "SimRV-macos-arm64-v3.1.0-beta.1.tar.gz",
-    "SimRV-macos-x86_64-v3.1.0-beta.1.tar.gz"
+    "SimRV-macos-arm64-v3.1.0-beta.1.tar.gz"
   ]
 }
