@@ -2572,8 +2572,11 @@ void test_cycle_kernel_golden_forwarding() {
 }
 
 void test_tui_mode_sim_thread_multiple_step_sync() {
-    const auto check = [](bool condition) {
-        if (!condition) std::abort();
+    const auto check = [](bool condition, const char* msg) {
+        if (!condition) {
+            std::cerr << "[FAIL] test_tui_mode_sim_thread_multiple_step_sync: " << msg << '\n';
+            std::abort();
+        }
     };
     ConcreteMachine machine(
         simrv::core::MachineConfig{.execution = {.appmode = true,
@@ -2613,10 +2616,11 @@ void test_tui_mode_sim_thread_multiple_step_sync() {
         simrv::xlen::Counter before = machine.primary_hart().clint_mmio.mcycle;
         machine.step_sync(std::chrono::milliseconds(1000));
         simrv::xlen::Counter after = machine.primary_hart().clint_mmio.mcycle;
-        check(after == before + 1);
+        check(after == before + 1, "mcycle did not advance by 1");
         const auto snapshot = machine.tui_execution_snapshot();
-        check(snapshot.cycle_count == after);
-        check(snapshot.execution_state == simrv::core::ExecutionState::Paused);
+        check(snapshot.cycle_count == after, "snapshot cycle_count mismatch");
+        check(snapshot.execution_state == simrv::core::ExecutionState::Paused,
+              "snapshot execution_state not Paused");
     }
 
     machine.request_exit();
