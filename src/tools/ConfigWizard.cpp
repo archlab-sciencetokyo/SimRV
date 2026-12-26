@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "simrv/core/BuildInfo.hpp"
 #include "simrv/core/CpuConfigParser.hpp"
 #include "simrv/core/MachineConfig.hpp"
 #include "simrv/core/SoCConfig.hpp"
@@ -47,6 +48,7 @@ void help(std::string_view program) {
         "  -o, --output <PATH>     Output path (default: configs/models/<NAME>.cfg)\n"
         "  --non-interactive       Skip the terminal review UI\n"
         "  --validate <FILE|PRESET> Validate a CPU/SoC config or built-in preset\n"
+        "  --version               Show tool version and exit\n"
         "  -h, --help              Show this help\n",
         program);
 }
@@ -56,6 +58,10 @@ auto parse_args(int argc, char** argv, Options& options) -> bool {
         const std::string_view arg = argv[i];
         if (arg == "--help" || arg == "-h") {
             help(argc > 0 ? argv[0] : "simrv-config-wizard");
+            std::exit(0);
+        }
+        if (arg == "--version") {
+            std::println("simrv-config-wizard {}", simrv::buildinfo::kVersion);
             std::exit(0);
         }
         if (arg == "--non-interactive") {

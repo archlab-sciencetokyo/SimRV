@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,8 @@ struct BenchmarkOptions : RuntimeOptions {
     bool benchmark_nanobench = false;
     std::string benchmark_suite;
     std::string benchmark_isa_str;
+    std::string benchmark_simrv_bin;
+    std::optional<uint32_t> benchmark_cpu_affinity;
 };
 
 /**
@@ -68,6 +71,14 @@ struct BenchmarkCacheStats {
  */
 struct BenchmarkReport {
     std::string elf_path;
+    std::string workload_sha256;
+    std::string isa;
+    std::string stop_policy;
+    uint64_t instruction_limit = 0;
+    uint32_t vlen = 0;
+    std::optional<uint32_t> cpu_affinity;
+    std::string host_fingerprint;
+    std::string host_metadata;
     std::string execution_mode;
     uint32_t warmups = 0;
     uint32_t runs = 0;
@@ -78,6 +89,7 @@ struct BenchmarkReport {
     BenchmarkCacheStats icache_stats{};
     BenchmarkCacheStats dcache_stats{};
     uint64_t total_instructions_retired = 0;
+    std::string timing_scope = "machine execution; initialization and harness startup excluded";
 };
 
 /**
@@ -90,10 +102,13 @@ struct SpikeBenchmarkReport {
     uint32_t warmups = 0;
     uint32_t runs = 0;
     std::vector<std::chrono::nanoseconds> wall_times{};
+    std::vector<uint64_t> retired_instructions_per_run{};
+    std::vector<bool> retired_instruction_count_reported{};
     BenchmarkStats wall_time_ms_stats{};
     BenchmarkStats mips_stats{};
     uint64_t retired_instructions = 0;
     bool success = false;
+    bool process_timing = true;
 };
 
 /**
@@ -122,7 +137,8 @@ auto run_benchmark(const BenchmarkOptions& options) -> int;
  */
 auto run_spike_benchmark(const std::string& spike_bin, const std::string& elf_path, uint32_t runs,
                          uint32_t warmups, uint64_t instruction_limit = 0,
-                         const std::string& isa = "", uint64_t fallback_icount = 0)
+                         const std::string& isa = "", uint32_t vlen = 0,
+                         std::optional<uint32_t> cpu_affinity = std::nullopt)
     -> SpikeBenchmarkReport;
 
 /**

@@ -22,11 +22,13 @@
 #include <utility>
 #include <vector>
 
+#include "simrv/core/BuildInfo.hpp"
+
 #ifndef SIMRV_SOURCE_DIR
 #define SIMRV_SOURCE_DIR "."
 #endif
 #ifndef SIMRV_BUILDROOT_POST_BUILD_PATH
-#define SIMRV_BUILDROOT_POST_BUILD_PATH "simrv-linux-builder-post-build"
+#define SIMRV_BUILDROOT_POST_BUILD_PATH "simrv-buildroot-post-build"
 #endif
 #ifndef SIMRV_INSTALL_DATADIR
 #define SIMRV_INSTALL_DATADIR "share"
@@ -1604,8 +1606,7 @@ fs::path resolveExecutable(std::string_view argument) {
 
 void initializeLinuxDataPaths(std::string_view argv0) {
     linuxBuilderExecutable = resolveExecutable(argv0);
-    const fs::path companion =
-        linuxBuilderExecutable.parent_path() / "simrv-linux-builder-post-build";
+    const fs::path companion = linuxBuilderExecutable.parent_path() / "simrv-buildroot-post-build";
     std::error_code error;
     if (fs::is_regular_file(companion, error) && !error)
         buildrootPostBuildPath = companion.string();
@@ -1987,6 +1988,7 @@ void printHelp(const char* executable) {
         << "  --rebuild-kernel              Force a kernel rebuild\n"
         << "  --reuse-kernel                Fail if the selected kernel cannot be reused\n"
         << "  --verbose                     Show full build output\n"
+        << "  --version                     Show SimRV version and exit\n"
         << "  --help                        Show this help\n\n"
         << "Edit scripts/linux-versions.conf for version pins, repository catalogs, archive URLs, "
            "local files, and checksums.\n";
@@ -2045,6 +2047,10 @@ void pruneOldSources(const Config& config, const BuildPaths& paths) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::cout << "simrv-linux-builder " << simrv::buildinfo::kVersion << '\n';
+        return 0;
+    }
     try {
         initializeLinuxDataPaths(argc > 0 ? argv[0] : "simrv-linux-builder");
     } catch (const std::exception& error) {

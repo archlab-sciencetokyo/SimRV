@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "simrv/isa/IsaTypes.hpp"
+#include "simrv/memory/TileLinkProtocol.hpp"
 #include "simrv/pipeline/PipelineSim.hpp"
 #include "simrv/xlen/ScalarTypes.hpp"
 
@@ -28,6 +29,8 @@ enum class CpuModelPreset : uint8_t {
     Custom,
 };
 
+using CacheIndexingMode = simrv::memory::CacheIndexingMode;
+
 struct L1CacheConfig {
     uint32_t capacity_bytes = 4096;
     uint32_t associativity = 2;
@@ -36,6 +39,7 @@ struct L1CacheConfig {
     simrv::xlen::LatencyCycles miss_latency = 12;
     bool write_through = false;
     bool write_allocate = true;
+    CacheIndexingMode indexing = CacheIndexingMode::Pipt;
 };
 
 struct FrontCacheConfig {

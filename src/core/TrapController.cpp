@@ -529,6 +529,11 @@ auto TrapController::dispatch_trap(CPU& cpu, const TrapDescriptor& desc) -> Trap
                 state.hstatus &= ~(simrv::xlen::CsrValue{1} << 6U);
             }
             state.virt = false;
+        } else if (isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
+            // Traps into HS-mode from HS/U-mode must clear SPV and GVA (Privileged ISA 18.2.1).
+            constexpr simrv::xlen::CsrValue kGva = simrv::xlen::CsrValue{1} << 6U;
+            constexpr simrv::xlen::CsrValue kSpv = simrv::xlen::CsrValue{1} << 7U;
+            state.hstatus &= ~(kGva | kSpv);
         }
         if (isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
             const auto exception = trap_exception_code(effective_cause);
@@ -595,7 +600,8 @@ auto TrapController::dispatch_trap(CPU& cpu, const TrapDescriptor& desc) -> Trap
 
     state.priv = target_mode;
     state.update_xlen();
-    state.pc = calculate_trap_target(trap_vector, effective_cause);
+    const simrv::xlen::TrapCause target_cause = delegated_to_vs ? state.vscause : effective_cause;
+    state.pc = calculate_trap_target(trap_vector, target_cause);
     if (state.regs.xlen == 32) {
         state.canonicalize_pc();
     }
@@ -846,16 +852,33 @@ auto TrapController::check_csr_access(const ArchState& state, simrv::xlen::CsrNu
         }
     }
 
-    if (address >= csr_addr(Csr::Miselect) && address <= csr_addr(Csr::Mireg6)) {
+    if (address == csr_addr(Csr::Miselect) || address == csr_addr(Csr::Mireg)) {
+        if (!state.enabled_extensions.has(isa::MultiLetterExtension::Smcsrind) &&
+            !state.enabled_extensions.has(isa::MultiLetterExtension::Smaia)) {
+            return ExceptionCode::IllegalInstruction;
+        }
+    } else if (address >= csr_addr(Csr::Mireg2) && address <= csr_addr(Csr::Mireg6)) {
         if (!state.enabled_extensions.has(isa::MultiLetterExtension::Smcsrind)) {
             return ExceptionCode::IllegalInstruction;
         }
-    } else if (address >= csr_addr(Csr::Siselect) && address <= csr_addr(Csr::Sireg6)) {
+    } else if (address == csr_addr(Csr::Siselect) || address == csr_addr(Csr::Sireg)) {
+        if ((!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+             !state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) ||
+            !state.supervisor_mode_supported) {
+            return ExceptionCode::IllegalInstruction;
+        }
+    } else if (address >= csr_addr(Csr::Sireg2) && address <= csr_addr(Csr::Sireg6)) {
         if (!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) ||
             !state.supervisor_mode_supported) {
             return ExceptionCode::IllegalInstruction;
         }
-    } else if (address >= csr_addr(Csr::Vsiselect) && address <= csr_addr(Csr::Vsireg6)) {
+    } else if (address == csr_addr(Csr::Vsiselect) || address == csr_addr(Csr::Vsireg)) {
+        if ((!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) &&
+             !state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) ||
+            !isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
+            return ExceptionCode::IllegalInstruction;
+        }
+    } else if (address >= csr_addr(Csr::Vsireg2) && address <= csr_addr(Csr::Vsireg6)) {
         if (!state.enabled_extensions.has(isa::MultiLetterExtension::Sscsrind) ||
             !isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
             return ExceptionCode::IllegalInstruction;
@@ -964,18 +987,19 @@ auto TrapController::check_csr_access(const ArchState& state, simrv::xlen::CsrNu
     }
 
     if (address == csr_addr(Csr::Mvien) || address == csr_addr(Csr::Mvip) ||
-        address == csr_addr(Csr::Mtopi)) {
+        address == csr_addr(Csr::Mtopi) || address == csr_addr(Csr::Mtopei)) {
         if (!state.enabled_extensions.has(isa::MultiLetterExtension::Smaia)) {
             return ExceptionCode::IllegalInstruction;
         }
     }
-    if (address == csr_addr(Csr::Hvien) || address == csr_addr(Csr::Vstopi)) {
+    if (address == csr_addr(Csr::Hvien) || address == csr_addr(Csr::Vstopi) ||
+        address == csr_addr(Csr::Vstopei)) {
         if (!state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia) ||
             !isa::misa_has_extension(state.misa, isa::IsaExtension::H)) {
             return ExceptionCode::IllegalInstruction;
         }
     }
-    if (address == csr_addr(Csr::Stopi)) {
+    if (address == csr_addr(Csr::Stopi) || address == csr_addr(Csr::Stopei)) {
         if (!state.enabled_extensions.has(isa::MultiLetterExtension::Ssaia)) {
             return ExceptionCode::IllegalInstruction;
         }

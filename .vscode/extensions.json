@@ -1,0 +1,9 @@
+{
+    "recommendations": [
+        "ms-vscode.cmake-tools",
+        "ms-vscode.cpptools",
+        "DavidAnson.vscode-markdownlint",
+        "redhat.vscode-yaml",
+        "github.vscode-github-actions"
+    ]
+}

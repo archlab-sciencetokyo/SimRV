@@ -103,5 +103,5 @@ SimRV follows a unified plugin philosophy across both execution pipeline and SoC
 | **CFU Plugin** | `--cfu-plugin=<lib.so>` | Execute Stage (`custom-0`) | `simrv_cfu_init` | `SimRvCfuPlugin` | Tightly-coupled instruction accelerators (SIMD, Galois field, crypto, TPU ALU) |
 | **Device Plugin** | `--plugin <name>[=args]` | TileLink Interconnect / Memory | `simrv_device_plugin_init` | `SimRvExternalDevice` | Loosely-coupled peripherals (MMC, Ethernet, reset controller, FPGA MMIO) |
 
-Both plugin interfaces use stable, versioned C ABIs loaded at runtime without modifying or rebuilding the core simulator. For complete documentation on authoring and auto-discovering memory-mapped external device plugins, see [Extending Platforms: Dynamic External Device Plugins](extending-platforms.md#dynamic-external-device-plugins-c-abi).
+Both plugin interfaces use stable, versioned C ABIs loaded at runtime without modifying or rebuilding the core simulator. For complete documentation on authoring, CMake `simrv-devel` requirements, `$SIMRV_PLUGIN_PATH` discovery, cleanup, and auto-discovering memory-mapped external device plugins, see [Extending Platforms: Dynamic External Device Plugins](extending-platforms.md#dynamic-external-device-plugins-c-abi).
 

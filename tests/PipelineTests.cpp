@@ -1755,6 +1755,166 @@ void test_base_cache_associativity_fast_paths() {
     }
 }
 
+void test_noncoherent_ca_icache_refill_and_hits() {
+    simrv::core::Machine machine;
+    constexpr size_t ram_size = 1024 * 1024;
+    std::vector<simrv::xlen::Byte> ram(ram_size, simrv::xlen::Byte{0});
+    machine.set_ram_for_testing(ram.data(), ram.size());
+    machine.memory().initialize_mmu();
+    machine.memory().configure_bus(simrv::memory::BusProtocol::Axi4LiteUnified);
+    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+
+    auto& cpu = machine.primary_hart();
+    cpu.machine_ = &machine;
+    cpu.reset();
+    cpu.pipeline_sim.config.pipeline_type = simrv::pipeline::PipelineType::FiveStage;
+    TEST_CHECK(cpu.icache.configure(16384, 1, 32));
+
+    const std::array<uint32_t, 2> program = {
+        0x00000013U,  // addi x0, x0, 0
+        0xffdff06fU,  // jal x0, -4
+    };
+    std::memcpy(ram.data(), program.data(), sizeof(program));
+    cpu.state().pc = simrv::xlen::VirtAddr{machine.memory_geometry().dram_base.raw()};
+
+    for (uint32_t cycle = 0; cycle < 200; ++cycle) {
+        cpu.run_cycle(machine);
+        machine.memory().system_bus().advance_cycle();
+    }
+
+    TEST_CHECK(cpu.e_icount >= 4);
+    TEST_CHECK(cpu.icache.miss_count() >= 1);
+    TEST_CHECK(cpu.icache.hit_count() >= 1);
+}
+
+void test_commit_interrupt_flushes_younger_in_flight_stages() {
+    simrv::core::Machine machine;
+    constexpr size_t ram_size = 1024 * 1024;
+    std::vector<simrv::xlen::Byte> ram(ram_size, simrv::xlen::Byte{0});
+    machine.set_ram_for_testing(ram.data(), ram.size());
+    machine.memory().initialize_mmu();
+    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+
+    auto& cpu = machine.primary_hart();
+    cpu.machine_ = &machine;
+    cpu.reset();
+    cpu.pipeline_sim.config.pipeline_type = simrv::pipeline::PipelineType::FiveStage;
+    cpu.pipeline_sim.config.record_snapshots = true;
+
+    const auto base = machine.memory_geometry().dram_base.raw();
+    const std::array<uint32_t, 3> main_prog = {
+        0x00100093U,  // addi x1, x0, 1
+        0x06300113U,  // addi x2, x0, 99  (younger, must be flushed)
+        0x04d00193U,  // addi x3, x0, 77  (younger, must be flushed)
+    };
+    const uint32_t handler_inst = 0x02a00213U;  // addi x4, x0, 42
+    std::memcpy(ram.data(), main_prog.data(), sizeof(main_prog));
+    std::memcpy(ram.data() + 0x100, &handler_inst, sizeof(handler_inst));
+
+    std::array<simrv::xlen::Byte, simrv::cache::ICache::kLineBytes> line{};
+    std::memcpy(line.data(), main_prog.data(), sizeof(main_prog));
+    cpu.icache.insert(simrv::xlen::PhysAddr{base}, line.data(),
+                      simrv::memory::MesiState::Exclusive);
+    std::array<simrv::xlen::Byte, simrv::cache::ICache::kLineBytes> handler_line{};
+    std::memcpy(handler_line.data(), &handler_inst, sizeof(handler_inst));
+    cpu.icache.insert(simrv::xlen::PhysAddr{base + 0x100}, handler_line.data(),
+                      simrv::memory::MesiState::Exclusive);
+
+    cpu.state().priv = simrv::xlen::PrivilegeLevel::Machine;
+    cpu.state().mstatus = simrv::xlen::CsrValue{1} << 3U;  // MIE
+    cpu.state().mie = simrv::xlen::CsrValue{1} << 3U;      // MSIE
+    cpu.state().mtvec = base + 0x100;
+    cpu.state().pc = simrv::xlen::VirtAddr{base};
+
+    bool interrupt_injected = false;
+    for (uint32_t cycle = 0; cycle < 32; ++cycle) {
+        if (!interrupt_injected && cpu.ca_pipeline.writeback->valid) {
+            // Younger instructions must already be in flight in the pipeline.
+            TEST_CHECK(cpu.ca_pipeline.memory->valid || cpu.ca_pipeline.execute->valid ||
+                       cpu.ca_pipeline.decode->valid);
+            cpu.state().mip = simrv::xlen::CsrValue{1} << 3U;
+            interrupt_injected = true;
+            cpu.run_cycle(machine);
+            machine.memory().system_bus().advance_cycle();
+            TEST_CHECK(cpu.ca_pipeline.retired->valid);
+            TEST_CHECK(cpu.ca_pipeline.retired->context.cpc.raw() == base);
+            TEST_CHECK(cpu.state().regs.read(simrv::xlen::RegId::Ra) == 1);
+            TEST_CHECK(cpu.state().pc.raw() == base + 0x100);
+            TEST_CHECK(cpu.state().mepc == base + 4);
+            TEST_CHECK(!cpu.ca_pipeline.execute->valid);
+            TEST_CHECK(!cpu.ca_pipeline.memory->valid);
+            TEST_CHECK(!cpu.ca_pipeline.decode->valid);
+            cpu.state().mip = 0;
+            continue;
+        }
+        cpu.run_cycle(machine);
+        machine.memory().system_bus().advance_cycle();
+        if (interrupt_injected && cpu.state().regs.read(simrv::xlen::RegId::Tp) == 42) {
+            break;
+        }
+    }
+
+    TEST_CHECK(interrupt_injected);
+    TEST_CHECK(cpu.state().regs.read(simrv::xlen::RegId::Tp) == 42);
+    TEST_CHECK(cpu.state().regs.read(simrv::xlen::RegId::Sp) == 0);
+    TEST_CHECK(cpu.state().regs.read(simrv::xlen::RegId::Gp) == 0);
+}
+
+void test_commit_interrupt_at_expected_next_pc_flushes_pipeline() {
+    simrv::core::Machine machine;
+    constexpr size_t ram_size = 1024 * 1024;
+    std::vector<simrv::xlen::Byte> ram(ram_size, simrv::xlen::Byte{0});
+    machine.set_ram_for_testing(ram.data(), ram.size());
+    machine.memory().initialize_mmu();
+    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+
+    auto& cpu = machine.primary_hart();
+    cpu.machine_ = &machine;
+    cpu.reset();
+    cpu.pipeline_sim.config.pipeline_type = simrv::pipeline::PipelineType::FiveStage;
+    cpu.pipeline_sim.config.record_snapshots = true;
+
+    const auto base = machine.memory_geometry().dram_base.raw();
+    const std::array<uint32_t, 3> main_prog = {
+        0x00100093U,  // addi x1, x0, 1
+        0x06300113U,  // addi x2, x0, 99  (also mtvec target; younger instance must be flushed)
+        0x04d00193U,  // addi x3, x0, 77
+    };
+    std::memcpy(ram.data(), main_prog.data(), sizeof(main_prog));
+    std::array<simrv::xlen::Byte, simrv::cache::ICache::kLineBytes> line{};
+    std::memcpy(line.data(), main_prog.data(), sizeof(main_prog));
+    cpu.icache.insert(simrv::xlen::PhysAddr{base}, line.data(),
+                      simrv::memory::MesiState::Exclusive);
+
+    cpu.state().priv = simrv::xlen::PrivilegeLevel::Machine;
+    cpu.state().mstatus = simrv::xlen::CsrValue{1} << 3U;  // MIE
+    cpu.state().mie = simrv::xlen::CsrValue{1} << 3U;      // MSIE
+    cpu.state().mtvec = base + 4;                          // equal to expected_next_pc!
+    cpu.state().pc = simrv::xlen::VirtAddr{base};
+
+    bool interrupt_injected = false;
+    for (uint32_t cycle = 0; cycle < 32; ++cycle) {
+        if (!interrupt_injected && cpu.ca_pipeline.writeback->valid) {
+            cpu.state().mip = simrv::xlen::CsrValue{1} << 3U;
+            interrupt_injected = true;
+            cpu.run_cycle(machine);
+            machine.memory().system_bus().advance_cycle();
+            TEST_CHECK(cpu.ca_pipeline.retired->valid);
+            TEST_CHECK(cpu.ca_pipeline.retired->context.cpc.raw() == base);
+            TEST_CHECK(cpu.state().mcause != 0);
+            TEST_CHECK(cpu.state().pc.raw() == base + 4);
+            TEST_CHECK(!cpu.ca_pipeline.execute->valid);
+            TEST_CHECK(!cpu.ca_pipeline.memory->valid);
+            TEST_CHECK(!cpu.ca_pipeline.decode->valid);
+            cpu.state().mip = 0;
+            break;
+        }
+        cpu.run_cycle(machine);
+        machine.memory().system_bus().advance_cycle();
+    }
+    TEST_CHECK(interrupt_injected);
+}
+
 }  // namespace
 
 int run() {
@@ -1770,6 +1930,9 @@ int run() {
     test_two_stage_and_six_stage_execution();
     test_branch_predictor_spec_catalog();
     test_base_cache_associativity_fast_paths();
+    test_noncoherent_ca_icache_refill_and_hits();
+    test_commit_interrupt_flushes_younger_in_flight_stages();
+    test_commit_interrupt_at_expected_next_pc_flushes_pipeline();
     std::cout << "=== All Pipeline Model Tests Passed Successfully ===\n";
     return 0;
 }

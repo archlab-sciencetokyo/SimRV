@@ -49,6 +49,21 @@ constexpr auto amo_address_aligned(simrv::xlen::VirtAddr address, Funct3 funct3)
     return bytes != 0 && (address & static_cast<simrv::xlen::Address>(bytes - 1U)) == 0;
 }
 
+/// Compare only the bits belonging to a scalar AMOCAS operand.
+constexpr auto amocas_scalar_matches(simrv::xlen::Register loaded, simrv::xlen::Register expected,
+                                     Funct3 funct3) noexcept -> bool {
+    switch (std::to_underlying(funct3)) {
+        case 0:
+            return static_cast<uint8_t>(loaded) == static_cast<uint8_t>(expected);
+        case 1:
+            return static_cast<uint16_t>(loaded) == static_cast<uint16_t>(expected);
+        case 2:
+            return static_cast<uint32_t>(loaded) == static_cast<uint32_t>(expected);
+        default:
+            return loaded == expected;
+    }
+}
+
 /**
  * @enum AmoStatus
  * @brief Return status for Load-Reserved / Store-Conditional operations.

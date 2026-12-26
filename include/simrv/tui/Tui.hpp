@@ -318,6 +318,7 @@ class Tui : public core::ITelemetrySink, public core::IConsoleSink {
     void refresh_mission_layout_notice();
     void sync_workbench_slots();
     [[nodiscard]] auto total_snapshot_instruction_count() const -> uint64_t;
+    [[nodiscard]] auto total_snapshot_cycle_count() const -> uint64_t;
     struct TraceRecord {
         simrv::xlen::VirtAddr pc{};
         simrv::isa::Opcode opcode{};
@@ -339,6 +340,8 @@ class Tui : public core::ITelemetrySink, public core::IConsoleSink {
 
     /// Deliver one terminal byte to the configured guest console endpoint.
     void write_guest_input(uint8_t byte);
+    void hold_guest_key(uint16_t keycode, bool shifted = false, bool control = false);
+    void release_guest_keys();
     TuiModal modal_;
 
     std::unique_ptr<InspectorPane> inspector_pane_;
@@ -439,7 +442,10 @@ class Tui : public core::ITelemetrySink, public core::IConsoleSink {
     int click_count_ = 0;
     std::chrono::steady_clock::time_point last_speed_update_{std::chrono::steady_clock::now()};
     uint64_t last_icount_ = 0;
+    uint64_t last_ccount_ = 0;
     uint64_t speed_ips_ = 0;
+    uint64_t speed_cps_ = 0;
+    double interval_cpi_ = 0.0;
     uint64_t kips_ = 0;
     uint64_t max_kips_ = 0;
     std::vector<uint64_t> kips_history_;
@@ -467,6 +473,9 @@ class Tui : public core::ITelemetrySink, public core::IConsoleSink {
     std::array<uint8_t, 256> input_bytes_{};
     size_t input_pos_ = 0;
     size_t input_size_ = 0;
+    std::array<uint16_t, 3> guest_held_keys_{};
+    size_t guest_held_key_count_ = 0;
+    std::chrono::steady_clock::time_point guest_key_release_at_{};
 
     // Thread-safe queues for decoupling writes from simulation
     std::string tx_buffer_;

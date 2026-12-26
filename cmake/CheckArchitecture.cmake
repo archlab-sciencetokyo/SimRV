@@ -4,6 +4,7 @@ endif()
 
 file(READ "${SIMRV_SOURCE_DIR}/CMakeLists.txt" top_level_cmake)
 file(READ "${SIMRV_SOURCE_DIR}/cmake/SimRVPackaging.cmake" packaging_cmake)
+file(READ "${SIMRV_SOURCE_DIR}/src/core/CMakeLists.txt" core_cmake)
 foreach(forbidden IN ITEMS "LINK_GROUP" "SIMRV_SOURCES"
                            "SIMRV_LEGACY_TARGET_GRAPH")
   if(top_level_cmake MATCHES "${forbidden}")
@@ -47,6 +48,9 @@ if(machine_header
       "Legacy Machine configuration mirror reintroduced; use MachineConfig")
 endif()
 
-if(NOT packaging_cmake MATCHES "install\\([ \t\r\n]*DIRECTORY include/simrv")
+if(NOT (packaging_cmake MATCHES
+        "FILE_SET simrv_public_headers DESTINATION"
+        AND core_cmake MATCHES
+        "include/simrv/\\*\\.(h|hpp)"))
   message(FATAL_ERROR "The install surface must be rooted at include/simrv")
 endif()

@@ -72,14 +72,14 @@ if(NOT simulator_version_result EQUAL 0)
   message(FATAL_ERROR "Installed simrv --version failed: ${simulator_version_result}")
 endif()
 
-foreach(tool IN ITEMS simrv-config-wizard simrv-tools simrv-parity simrv-benchmark simrv-act simrv-vector)
+foreach(tool IN ITEMS simrv-config-wizard simrv-tools simrv-rtl-parity simrv-benchmark simrv-act4-tests simrv-vector-tests simrv-parity simrv-act simrv-vector)
   if(NOT EXISTS "${install_root}/bin/${tool}")
     message(
       FATAL_ERROR "Expected installed tool ${tool} in ${install_root}/bin")
   endif()
 endforeach()
 
-foreach(tool IN ITEMS simrv-config-wizard simrv-tools simrv-parity simrv-benchmark simrv-act simrv-vector)
+foreach(tool IN ITEMS simrv-config-wizard simrv-tools simrv-rtl-parity simrv-benchmark simrv-act4-tests simrv-vector-tests simrv-parity simrv-act simrv-vector)
   execute_process(
     COMMAND "${install_root}/bin/${tool}" --help
     RESULT_VARIABLE tool_help_result
@@ -87,10 +87,17 @@ foreach(tool IN ITEMS simrv-config-wizard simrv-tools simrv-parity simrv-benchma
   if(NOT tool_help_result EQUAL 0)
     message(FATAL_ERROR "Installed tool ${tool} --help failed: ${tool_help_result}")
   endif()
+  execute_process(
+    COMMAND "${install_root}/bin/${tool}" --version
+    RESULT_VARIABLE tool_version_result
+    OUTPUT_QUIET ERROR_QUIET)
+  if(NOT tool_version_result EQUAL 0)
+    message(FATAL_ERROR "Installed tool ${tool} --version failed: ${tool_version_result}")
+  endif()
 endforeach()
 
 execute_process(
-  COMMAND "${install_root}/bin/simrv-parity" --list-targets
+  COMMAND "${install_root}/bin/simrv-rtl-parity" --list-targets
   RESULT_VARIABLE parity_check_result)
 if(NOT parity_check_result EQUAL 0)
   message(FATAL_ERROR "Installed generic parity runner failed: ${parity_check_result}")

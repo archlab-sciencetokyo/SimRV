@@ -41,8 +41,10 @@ auto CpuModelConfig::validate() const -> std::expected<void, std::string> {
             cache.capacity_bytes < cache.associativity * cache.line_bytes) {
             return std::format("{} cache geometry has no complete set", name);
         }
-        if (cache.capacity_bytes > 32 * 1024) {
-            return std::format("{} cache exceeds the 32 KiB runtime FPGA cache backing", name);
+        const auto backing_capacity = std::min(32u * 1024u, 1024u * cache.line_bytes);
+        if (cache.capacity_bytes > backing_capacity) {
+            return std::format("{} cache exceeds its {} byte runtime cache backing", name,
+                               backing_capacity);
         }
         const uint32_t sets = cache.capacity_bytes / (cache.associativity * cache.line_bytes);
         if (!power_of_two(sets)) {
@@ -50,6 +52,9 @@ auto CpuModelConfig::validate() const -> std::expected<void, std::string> {
         }
         if (cache.hit_latency == 0 || cache.miss_latency == 0) {
             return std::format("{} cache hit and miss latency must be at least one cycle", name);
+        }
+        if (static_cast<uint8_t>(cache.indexing) > static_cast<uint8_t>(CacheIndexingMode::Vivt)) {
+            return std::format("{} cache has an unknown indexing/tagging mode", name);
         }
         return std::nullopt;
     };

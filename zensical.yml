@@ -102,6 +102,7 @@ nav:
       - Full-System Linux & SMP: user/linux.md
       - Student Reference Guide: user/classroom.md
       - Release Validation: user/ga-workflow.md
+      - Verification Runners: user/verification.md
       - Migrating from 2.x to 3.0: development/migration.md
   - Architecture:
       - System & Pipeline Overview: architecture/overview.md

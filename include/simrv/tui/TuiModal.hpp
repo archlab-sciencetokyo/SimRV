@@ -56,6 +56,13 @@ struct SysConfigDraft {
     uint32_t bht_entries = 1024;
     uint32_t btb_entries = 256;
     uint32_t ras_entries = 16;
+    uint32_t icache_capacity_bytes = 4096;
+    uint32_t icache_associativity = 2;
+    uint8_t icache_indexing = 0;  // PIPT, VIPT, VIVT
+    uint32_t dcache_capacity_bytes = 4096;
+    uint32_t dcache_associativity = 2;
+    uint8_t dcache_indexing = 0;
+    uint32_t cache_line_bytes = 64;
 };
 
 struct MisaDraft {

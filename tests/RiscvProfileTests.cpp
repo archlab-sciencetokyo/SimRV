@@ -1471,6 +1471,47 @@ void test_sha_hideleg_warl_mask() {
     TEST_ASSERT(cpu.csr_file.write(simrv::core::Csr::Sip, kSupervisorInterrupts).has_value());
     const auto vsip = cpu.csr_file.read(simrv::core::Csr::Sip);
     TEST_ASSERT(vsip.has_value() && *vsip == (simrv::xlen::CsrValue{1} << 1U));
+
+    // VSEIP reflects hgeip[VGEIN] regardless of hgeie; SGEIP is gated by hgeie.
+    cpu.state().hstatus = simrv::xlen::CsrValue{1} << 12U;
+    cpu.state().hgeip = simrv::xlen::CsrValue{1} << 1U;
+    cpu.state().hgeie = 0;
+    TEST_ASSERT(cpu.state().selected_guest_external_pending() == (simrv::xlen::CsrValue{1} << 10U));
+    TEST_ASSERT(cpu.state().supervisor_guest_external_pending() == 0);
+    cpu.state().hgeie = simrv::xlen::CsrValue{1} << 1U;
+    TEST_ASSERT(cpu.state().supervisor_guest_external_pending() ==
+                (simrv::xlen::CsrValue{1} << 12U));
+
+    // Traps into HS-mode from HS/U-mode must clear hstatus.GVA and hstatus.SPV.
+    cpu.state().virt = false;
+    cpu.state().priv = simrv::xlen::PrivilegeLevel::Supervisor;
+    cpu.state().stvec = 0x2000;
+    cpu.state().mideleg = simrv::xlen::CsrValue{1} << 13U;
+    cpu.state().hstatus = (simrv::xlen::CsrValue{1} << 6U) | (simrv::xlen::CsrValue{1} << 7U);
+    simrv::core::TrapController::dispatch_trap(
+        cpu, {.cause = simrv::isa::kInterruptCauseBit | simrv::xlen::TrapCause{13},
+              .origin_pc = simrv::xlen::VirtAddr{0x1000},
+              .tval = 0,
+              .origin_priv = simrv::xlen::PrivilegeLevel::Supervisor,
+              .origin_virt = false});
+    TEST_ASSERT((cpu.state().hstatus &
+                 ((simrv::xlen::CsrValue{1} << 6U) | (simrv::xlen::CsrValue{1} << 7U))) == 0);
+
+    // Vectored VS interrupt delivery must index vstvec by vscause (9), not effective cause (10).
+    cpu.state().virt = true;
+    cpu.state().priv = simrv::xlen::PrivilegeLevel::Supervisor;
+    cpu.state().vstvec = 0x4001;  // vectored mode, base 0x4000
+    cpu.state().mideleg |= simrv::xlen::CsrValue{1} << 10U;
+    cpu.state().hideleg |= simrv::xlen::CsrValue{1} << 10U;
+    simrv::core::TrapController::dispatch_trap(
+        cpu, {.cause = simrv::isa::kInterruptCauseBit | simrv::xlen::TrapCause{10},
+              .origin_pc = simrv::xlen::VirtAddr{0x1000},
+              .tval = 0,
+              .origin_priv = simrv::xlen::PrivilegeLevel::Supervisor,
+              .origin_virt = true});
+    TEST_ASSERT(cpu.state().vscause ==
+                (simrv::isa::kInterruptCauseBit | simrv::xlen::TrapCause{9}));
+    TEST_ASSERT(cpu.state().pc.raw() == 0x4000U + 4U * 9U);
 }
 
 void test_sha_hfence_instructions() {
@@ -3038,6 +3079,12 @@ void test_sha_and_ssnpm_audit_regressions() {
 }
 
 void test_track1b_zacas_zabha() {
+    // AMOCAS.B/H compare only the low operand-width bits, even when a load is sign-extended.
+    TEST_ASSERT(simrv::isa::amocas_scalar_matches(static_cast<simrv::xlen::Register>(-128), 0x80,
+                                                  static_cast<simrv::isa::Funct3>(0)));
+    TEST_ASSERT(simrv::isa::amocas_scalar_matches(static_cast<simrv::xlen::Register>(-32768),
+                                                  0x8000, static_cast<simrv::isa::Funct3>(1)));
+    TEST_ASSERT(!simrv::isa::amocas_scalar_matches(0x81, 0x80, static_cast<simrv::isa::Funct3>(0)));
     using namespace simrv::isa;
     using namespace simrv::core;
     using simrv::xlen::CsrValue;
@@ -3240,6 +3287,46 @@ void test_track1b_zacas_zabha() {
             TEST_ASSERT(cpu.state().regs.read(simrv::xlen::RegId::A2) == 0x55667788U);
             TEST_ASSERT(cpu.state().regs.read(simrv::xlen::RegId::A3) == 0x11223344U);
         }
+    }
+
+    // 3. Cycle mode must preserve AMOCAS operands and result across cache/interconnect stalls.
+    {
+        constexpr simrv::xlen::Address kCodeAddr = 0x80001000ULL;
+        constexpr simrv::xlen::Address kDataAddr = 0x80002000ULL;
+        constexpr uint32_t kOldValue = 0x71234567U;
+        constexpr uint32_t kNewValue = 0x255A5AA5U;
+        constexpr uint32_t kAmocasW = encode_amo(0x05, 2, 11, 10, 12);
+        constexpr uint32_t kLoadW = (13U << 7U) | (10U << 15U) | (2U << 12U) | 0x03U;
+
+        std::array<simrv::xlen::Byte, 0x4000> ram{};
+        std::memcpy(ram.data() + 0x1000, &kAmocasW, sizeof(kAmocasW));
+        std::memcpy(ram.data() + 0x1004, &kLoadW, sizeof(kLoadW));
+        std::memcpy(ram.data() + 0x2000, &kOldValue, sizeof(kOldValue));
+
+        Machine machine;
+        machine.set_ram_for_testing(ram.data(), ram.size());
+        machine.memory().initialize_mmu();
+        machine.runtime_profile.engine = ExecutionEngine::CycleFast;
+        auto& cpu = machine.primary_hart();
+        cpu.reset();
+        cpu.state().priv = simrv::xlen::PrivilegeLevel::Machine;
+        cpu.state().misa |= misa_extension_bit(IsaExtension::A);
+        cpu.state().enabled_extensions.set(MultiLetterExtension::Zacas);
+        cpu.state().refresh_misa_status();
+        cpu.sync_decode_context();
+        cpu.state().pc = simrv::xlen::VirtAddr{kCodeAddr};
+        cpu.state().regs.write(simrv::xlen::RegId::A0, kDataAddr);
+        cpu.state().regs.write(simrv::xlen::RegId::A1, kNewValue);
+        cpu.state().regs.write(simrv::xlen::RegId::A2, kOldValue);
+
+        const auto start_icount = cpu.e_icount;
+        for (uint32_t cycle = 0; cycle < 512 && cpu.e_icount < start_icount + 2; ++cycle) {
+            cpu.run_cycle(machine);
+            machine.memory().system_bus().advance_cycle();
+        }
+        TEST_ASSERT(cpu.e_icount >= start_icount + 2);
+        TEST_ASSERT(cpu.state().regs.read(simrv::xlen::RegId::A2) == kOldValue);
+        TEST_ASSERT(cpu.state().regs.read(simrv::xlen::RegId::A3) == kNewValue);
     }
 }
 

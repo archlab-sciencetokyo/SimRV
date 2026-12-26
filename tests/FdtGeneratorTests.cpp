@@ -498,8 +498,7 @@ void test_rvb23_fdt_does_not_advertise_vector_without_misa_v() {
 void test_explicit_isa_fdt_advertises_enabled_optional_extensions() {
     if constexpr (!simrv::xlen::kIsXLen64) return;
     simrv::core::MachineConfig config{};
-    const auto spec =
-        simrv::isa::parse_isa_spec("rv64gcv_zba_zbb_zbc_zbs_zicond_zfa_smrnmi");
+    const auto spec = simrv::isa::parse_isa_spec("rv64gcv_zba_zbb_zbc_zbs_zicond_zfa_smrnmi");
     expect(spec.has_value(), "explicit optional ISA string parses");
     if (!spec) return;
     config.isa.misa_override = true;
@@ -508,8 +507,7 @@ void test_explicit_isa_fdt_advertises_enabled_optional_extensions() {
     config.isa.enabled_extensions = spec->extension_set;
 
     const auto blob = simrv::util::generate_platform_fdt(config, nullptr);
-    for (std::string_view ext :
-         {"zicond", "zfa", "zba", "zbb", "zbc", "zbs", "smrnmi"}) {
+    for (std::string_view ext : {"zicond", "zfa", "zba", "zbb", "zbc", "zbs", "smrnmi"}) {
         expect(blob_contains_string(blob, ext),
                std::string("explicit ISA FDT advertises enabled extension ") + std::string(ext));
     }
@@ -535,10 +533,8 @@ void test_hosted_rv32_fdt_reports_rv32i_sv32_and_strips_rv64_exts() {
            "hosted RV32 FDT advertises mmu-type = riscv,sv32");
     expect(!blob_contains_string(blob, "ssu64xl"),
            "hosted RV32 FDT omits RV64-only ssu64xl extension");
-    expect(!blob_contains_string(blob, "ssnpm"),
-           "hosted RV32 FDT omits RV64-only ssnpm extension");
-    expect(!blob_contains_string(blob, "supm"),
-           "hosted RV32 FDT omits RV64-only supm extension");
+    expect(!blob_contains_string(blob, "ssnpm"), "hosted RV32 FDT omits RV64-only ssnpm extension");
+    expect(!blob_contains_string(blob, "supm"), "hosted RV32 FDT omits RV64-only supm extension");
 }
 
 void test_patch_fdt_bootargs_override() {
@@ -617,6 +613,29 @@ void test_read_fdt_platform_for_config_wizard() {
            "combined config parser retains DTB-derived values");
 }
 
+void test_generate_platform_fdt_aia() {
+    simrv::core::MachineConfig config{};
+    config.execution.num_harts = 2;
+    config.soc.disable_unlisted_devices = true;
+    auto uart = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Uart);
+    auto mtimer = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::AclintMtimer);
+    auto mswi = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::AclintMswi);
+    auto imsic = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Imsic);
+    auto aplic = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Aplic);
+    aplic.base = simrv::xlen::PhysAddr{0x0c000000};
+    config.soc.devices = {uart, mtimer, mswi, imsic, aplic};
+
+    const auto blob = simrv::util::generate_platform_fdt(config, nullptr);
+    expect(blob_contains_string(blob, "riscv,imsics"),
+           "AIA FDT emits riscv,imsics controller node");
+    expect(blob_contains_string(blob, "riscv,aplic"), "AIA FDT emits riscv,aplic controller node");
+    expect(blob_contains_string(blob, "msi-parent"),
+           "AIA FDT links APLIC and PCIe to IMSIC via msi-parent");
+    expect(blob_contains_string(blob, "riscv,delegate"),
+           "AIA FDT emits M-to-S APLIC delegation property");
+    expect(!blob_contains_string(blob, "sifive,plic-1.0.0"), "AIA-only FDT omits legacy PLIC node");
+}
+
 }  // namespace
 
 auto main() -> int {
@@ -634,6 +653,7 @@ auto main() -> int {
     test_rvb23_fdt_does_not_advertise_vector_without_misa_v();
     test_explicit_isa_fdt_advertises_enabled_optional_extensions();
     test_hosted_rv32_fdt_reports_rv32i_sv32_and_strips_rv64_exts();
+    test_generate_platform_fdt_aia();
 
     if (failures != 0) {
         std::cerr << failures << " assertion(s) failed.\n";

@@ -224,6 +224,7 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                     fetch_operands(machine);
                     if (active_context().pending_exception.has_value()) return false;
                     if (!execute_stage(machine)) return false;
+                    if (ca_state.waiting_for_interconnect) return false;
                     writeback->executed = true;
                     if (writeback->context.traits.is_mem_load || writeback->context.traits.is_cfu ||
                         is_store_conditional(writeback->context)) {
@@ -297,6 +298,7 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                     }
                 }
             }
+            if (!ready && ca_state.waiting_for_interconnect) return;
             if (ready && (Spec.memory_stages == 0 || writeback->serializing) &&
                 !writeback->memory_complete) {
                 const auto misses_before = dcache.miss_count();
@@ -329,10 +331,11 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                 return;
             }
             const bool was_serializing = writeback->serializing;
+            bool trapped_at_commit = false;
             if (simrv::compiler::likely(!was_serializing && !writeback->context.traits.writes_fp &&
                                         writeback->context.opcode != isa::Opcode::System &&
                                         !writeback->context.pending_exception.has_value() &&
-                                        (state_.mip & state_.mie) == 0 &&
+                                        !has_potential_pending_interrupt() &&
                                         !machine.instruction_mix_enabled())) {
                 account_retirement();
                 if (writeback->wb_valid) {
@@ -342,12 +345,14 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                     ++e_ccount;
                 }
             } else {
+                const uint64_t trap_epoch_before = trap_epoch_;
                 const bool retired = run_with_context(
                     *writeback, [&] { return writeback_stage(machine) && commit_stage(machine); });
                 if (!retired) {
                     trap_at_retirement(*writeback);
                     return;
                 }
+                trapped_at_commit = !was_serializing && (trap_epoch_ != trap_epoch_before);
             }
             if (ca_state.host_write_pending && ca_state.host_write_remaining == 0) {
                 const auto value = ca_state.pending_host_value;
@@ -368,6 +373,25 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
             writeback->invalidate();
             pipe.retired_this_cycle = true;
             ca_state.retired_this_cycle = true;
+            if (trapped_at_commit) {
+                if (retain_retired_slot) {
+                    const auto retired_copy = *pipe.retired;
+                    cancel_port(simrv::memory::TlPort::Instruction);
+                    cancel_port(simrv::memory::TlPort::Data);
+                    pipe.reset();
+                    *pipe.retired = retired_copy;
+                } else {
+                    cancel_port(simrv::memory::TlPort::Instruction);
+                    cancel_port(simrv::memory::TlPort::Data);
+                    pipe.reset();
+                }
+                ca_state.reset_instruction();
+                pipe.retired_this_cycle = true;
+                ca_state.retired_this_cycle = true;
+                pipe.fetch_pc = state_.pc;
+                pipe.initialized = true;
+                return;
+            }
             if (is_wfi && (state_.mip & state_.mie) == 0) {
                 wfi_quiescent_ = true;
             }

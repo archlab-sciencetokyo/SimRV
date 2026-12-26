@@ -269,6 +269,13 @@ Unknown device names and project-specific timing models are not compiled into Si
 | `line_bytes` | uint | `64` | Cache block width in bytes (RVA23 requires 64-byte blocks). |
 | `hit_latency` | uint | `1` | Cache access latency on hit in clock cycles. |
 | `miss_latency` | uint | `10` | Penalty added on cache miss during line fill request. |
+| `indexing` | string | `"pipt"` | L1 lookup mode: `pipt` uses physical index and tag, `vipt` uses a virtual index and physical tag, and `vivt` uses virtual index and tag. |
+
+Capacity, associativity, and line size must form a power-of-two set count and fit the runtime cache
+backing (up to 32 KiB, bounded by 1024 cache lines). L1 instruction and data caches share one line
+size. In VIVT mode, lines keep
+their physical line address for writeback and coherence probes; virtual aliases are resolved through
+the physical-line metadata.
 
 An optional `[instruction_front_cache]` section adds a tag-only timing level in
 front of the coherent instruction cache. It accepts `capacity_bytes`,

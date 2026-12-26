@@ -3,10 +3,17 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <string_view>
+
+#include "simrv/core/BuildInfo.hpp"
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::cout << "simrv-buildroot-post-build " << simrv::buildinfo::kVersion << '\n';
+        return 0;
+    }
     if (argc != 2) {
-        std::cerr << "Usage: simrv-linux-builder-post-build <Buildroot target directory>\n";
+        std::cerr << "Usage: simrv-buildroot-post-build <Buildroot target directory>\n";
         return 2;
     }
     const std::filesystem::path inittab = std::filesystem::path{argv[1]} / "etc/inittab";

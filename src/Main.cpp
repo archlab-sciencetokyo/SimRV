@@ -4,8 +4,10 @@
  *
  * SimCore/RISC-V functional simulator (ArchLab, Science Tokyo (former TokyoTech)).
  */
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -367,8 +369,9 @@ auto print_doctor() -> int {
                      simrv_graphics != nullptr ? simrv_graphics : "(unset)",
                      simrv_display != nullptr ? simrv_display : "(unset)");
     }
-    std::println("  mouse protocol   : SGR mode (1006) requested by interactive TUI (SGR-pixel "
-                 "1016 for image frames)");
+    std::println(
+        "  mouse protocol   : SGR mode (1006) requested by interactive TUI (SGR-pixel "
+        "1016 for image frames)");
     std::println(
         "  framebuffer TUI  : streaming via Sixel or Kitty when detected; text TUI always "
         "available");
@@ -448,6 +451,45 @@ void install_cli_signal_handlers() {
     sigaction(SIGPIPE, &sa, nullptr);
 }
 
+auto run_host_profile(std::string_view adapter, const std::string& output,
+                      std::string_view simulator_path,
+                      const std::vector<std::string>& simulator_args) -> int {
+    std::vector<std::string> command;
+    if (adapter == "perf") {
+        command = {"perf", "record", "--call-graph", "dwarf", "-F",
+                   "999",  "-o",     output,         "--",    std::string(simulator_path)};
+    } else {
+        command = {"valgrind", "--tool=callgrind", "--callgrind-out-file=" + output,
+                   std::string(simulator_path)};
+    }
+    command.insert(command.end(), simulator_args.begin(), simulator_args.end());
+    std::vector<char*> argv;
+    argv.reserve(command.size() + 1);
+    for (auto& arg : command) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+
+    const pid_t child = ::fork();
+    if (child < 0) {
+        std::perror("simrv profile: fork");
+        return simrv::core::to_exit_code(simrv::core::HostExitCode::GeneralError);
+    }
+    if (child == 0) {
+        ::execvp(argv[0], argv.data());
+        std::perror(adapter == "perf" ? "simrv profile: perf" : "simrv profile: valgrind");
+        _exit(127);
+    }
+
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0) {
+        if (errno == EINTR) continue;
+        std::perror("simrv profile: waitpid");
+        return simrv::core::to_exit_code(simrv::core::HostExitCode::GeneralError);
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return simrv::core::to_exit_code(simrv::core::HostExitCode::GeneralError);
+}
+
 }  // namespace
 
 auto main(int argc, char* argv[]) -> int {  // NOLINT(bugprone-exception-escape)
@@ -455,7 +497,7 @@ auto main(int argc, char* argv[]) -> int {  // NOLINT(bugprone-exception-escape)
     bool skip_banner = false;
     for (int i = 1; i < argc; ++i) {
         std::string_view const arg(argv[i]);
-        if (arg == "--cli" || arg == "-c" || arg == "run") {
+        if (arg == "--cli" || arg == "-c" || arg == "run" || arg == "profile") {
             is_tui = false;
         } else if (arg == "--gdb") {
             is_tui = false;
@@ -463,7 +505,8 @@ auto main(int argc, char* argv[]) -> int {  // NOLINT(bugprone-exception-escape)
             is_tui = true;
         } else if (arg == "-h" || arg == "--help" || arg == "--version" || arg == "--license" ||
                    arg == "--isa-info" || arg == "--capabilities" || arg == "--doctor" ||
-                   arg == "--notices" || arg == "--third-party" || arg == "completion") {
+                   arg == "--notices" || arg == "--third-party" || arg == "completion" ||
+                   arg == "profile") {
             skip_banner = true;
         } else if (arg == "-q" || arg == "--quiet") {
             skip_banner = true;
@@ -507,6 +550,10 @@ auto main(int argc, char* argv[]) -> int {  // NOLINT(bugprone-exception-escape)
         }
 
         switch (parsed->action) {
+            case CliAction::HostProfile:
+                return run_host_profile(parsed->options.host_profile_adapter,
+                                        parsed->options.host_profile_output, argv[0],
+                                        parsed->options.host_profile_arguments);
             case CliAction::ShowHelp:
                 usage(args.front(), simrv::core::HostExitCode::Success);
             case CliAction::ShowVersion:
@@ -545,7 +592,8 @@ auto main(int argc, char* argv[]) -> int {  // NOLINT(bugprone-exception-escape)
                 simrv::pipeline::CpuModelConfig model{};
                 const auto path = simrv::core::resolve_cpu_model_path(target);
                 bool loaded = false;
-                if (path) loaded = simrv::core::load_cpu_config(*path, model);
+                if (path)
+                    loaded = simrv::core::load_cpu_config(*path, model);
                 else if (std::filesystem::exists(target))
                     loaded = simrv::core::load_cpu_config(target, model);
                 else if (const auto preset = simrv::pipeline::parse_cpu_model_preset(target)) {
@@ -554,8 +602,8 @@ auto main(int argc, char* argv[]) -> int {  // NOLINT(bugprone-exception-escape)
                 }
                 if (!loaded) {
                     simrv::log::error("Unknown CPU model preset or config: {}", target);
-                    std::exit(simrv::core::to_exit_code(
-                        simrv::core::HostExitCode::ConfigurationError));
+                    std::exit(
+                        simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError));
                 }
                 if (!parsed->options.dump_cpu_model_output.empty() &&
                     parsed->options.dump_cpu_model_output != "-") {
@@ -563,8 +611,8 @@ auto main(int argc, char* argv[]) -> int {  // NOLINT(bugprone-exception-escape)
                                                       target)) {
                         simrv::log::error("Failed to write CPU model config to {}",
                                           parsed->options.dump_cpu_model_output);
-                        std::exit(simrv::core::to_exit_code(
-                            simrv::core::HostExitCode::GeneralError));
+                        std::exit(
+                            simrv::core::to_exit_code(simrv::core::HostExitCode::GeneralError));
                     }
                     std::println("Wrote CPU model configuration to {}",
                                  parsed->options.dump_cpu_model_output);
@@ -584,13 +632,14 @@ auto main(int argc, char* argv[]) -> int {  // NOLINT(bugprone-exception-escape)
                 }
                 if (!config) {
                     simrv::log::error("Unknown SoC preset or config file: {}", target);
-                    std::exit(simrv::core::to_exit_code(
-                        simrv::core::HostExitCode::ConfigurationError));
+                    std::exit(
+                        simrv::core::to_exit_code(simrv::core::HostExitCode::ConfigurationError));
                 }
                 const bool ok = parsed->options.soc_manifest_output.empty() ||
-                                parsed->options.soc_manifest_output == "-"
-                    ? simrv::util::serialize_soc_manifest(*config, std::cout)
-                    : simrv::util::save_soc_manifest(parsed->options.soc_manifest_output, *config);
+                                        parsed->options.soc_manifest_output == "-"
+                                    ? simrv::util::serialize_soc_manifest(*config, std::cout)
+                                    : simrv::util::save_soc_manifest(
+                                          parsed->options.soc_manifest_output, *config);
                 if (!ok) {
                     simrv::log::error("Failed to export SoC manifest for {}", target);
                     std::exit(simrv::core::to_exit_code(simrv::core::HostExitCode::GeneralError));

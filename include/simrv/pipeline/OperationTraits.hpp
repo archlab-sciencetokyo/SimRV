@@ -274,7 +274,11 @@ consteval auto generate_static_op_traits() {
         dt.is_mem_store = is_store || (is_atomic && !is_load);
         dt.is_control = (inf.control != ControlFlowKind::None);
         const bool vector = isa::is_vector_op(op);
-        dt.is_serializing = vector || (inf.side_effects & SideEffectFlags::Serializing);
+        const bool is_amocas = op >= isa::OperationId::AMOCAS_B && op <= isa::OperationId::AMOCAS_Q;
+        // AMOCAS uses rd as both its expected-value input and old-value output. Resolve that
+        // implicit source at the serializing commit point so it sees the latest register value.
+        dt.is_serializing =
+            vector || is_amocas || (inf.side_effects & SideEffectFlags::Serializing);
         dt.is_cfu = (inf.execution_class == ExecutionClass::Cfu);
         table[i] = dt;
     }

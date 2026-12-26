@@ -18,10 +18,12 @@
 #include <vector>
 
 #include "simrv/core/BuildInfo.hpp"
+#include "simrv/util/Json.hpp"
 
 namespace {
 
 namespace fs = std::filesystem;
+using simrv::util::Json;
 
 auto run_cmd(const std::string& cmd) -> std::pair<int, std::string> {
     std::array<char, 512> buffer{};
@@ -45,46 +47,6 @@ auto git_rev(const fs::path& repo) -> std::string {
         return out;
     }
     return "unavailable";
-}
-
-auto escape_json(std::string_view str) -> std::string {
-    std::string out;
-    out.reserve(str.size() + 16);
-    for (char c : str) {
-        switch (c) {
-            case '"':
-                out += "\\\"";
-                break;
-            case '\\':
-                out += "\\\\";
-                break;
-            case '\b':
-                out += "\\b";
-                break;
-            case '\f':
-                out += "\\f";
-                break;
-            case '\n':
-                out += "\\n";
-                break;
-            case '\r':
-                out += "\\r";
-                break;
-            case '\t':
-                out += "\\t";
-                break;
-            default:
-                if (static_cast<unsigned char>(c) < 0x20) {
-                    char buf[8];
-                    std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-                    out += buf;
-                } else {
-                    out += c;
-                }
-                break;
-        }
-    }
-    return out;
 }
 
 struct SuiteResult {
@@ -241,61 +203,41 @@ auto main(int argc, char* argv[]) -> int {
     const std::string_view host_system = has_uname ? std::string_view(uts.sysname) : "Linux";
     const std::string_view host_machine = has_uname ? std::string_view(uts.machine) : "unknown";
 
-    out << "{\n";
-    out << "  \"schema_version\": 1,\n";
-    out << "  \"simrv\": {\n";
-    out << "    \"version\": \"" << escape_json(simrv::buildinfo::kVersion) << "\",\n";
-    out << "    \"revision\": \"" << escape_json(git_rev(root)) << "\"\n";
-    out << "  },\n";
-    out << "  \"host\": {\n";
-    out << "    \"system\": \"" << escape_json(host_system) << "\",\n";
-    out << "    \"machine\": \"" << escape_json(host_machine) << "\"\n";
-    out << "  },\n";
-    out << "  \"dependencies\": {";
-    if (!dependencies.empty()) {
-        out << "\n";
-        for (size_t i = 0; i < dependencies.size(); ++i) {
-            out << "    \"" << escape_json(dependencies[i].first) << "\": \""
-                << escape_json(dependencies[i].second) << "\""
-                << (i + 1 < dependencies.size() ? "," : "") << "\n";
-        }
-        out << "  ";
+    Json dependency_json = Json::object();
+    for (const auto& [name, version] : dependencies) dependency_json[name] = version;
+    Json suite_json = Json::array();
+    for (const auto& result : results) {
+        Json suite{{"id", result.id},
+                   {"label", result.label},
+                   {"status", result.status},
+                   {"registered", result.registered},
+                   {"passed", result.passed},
+                   {"failed", result.failed},
+                   {"skipped", result.skipped},
+                   {"duration_seconds", result.duration_seconds}};
+        if (!result.output.empty()) suite["output"] = result.output;
+        suite_json.push_back(std::move(suite));
     }
-    out << "},\n";
-    out << "  \"configurations\": [\n";
-    out << "    {\n";
-    out << "      \"arch\": " << arch << ",\n";
-    out << "      \"compiler\": \"" << escape_json(compiler) << "\"\n";
-    out << "    }\n";
-    out << "  ],\n";
-    out << "  \"summary\": {\n";
-    out << "    \"status\": \"" << summary_status << "\",\n";
-    out << "    \"passed\": " << total_passed << ",\n";
-    out << "    \"failed\": " << total_failed << ",\n";
-    out << "    \"skipped\": " << total_skipped << ",\n";
-    out << "    \"unavailable\": " << total_unavailable << "\n";
-    out << "  },\n";
-    out << "  \"suites\": [\n";
-    for (size_t i = 0; i < results.size(); ++i) {
-        const auto& r = results[i];
-        out << "    {\n";
-        out << "      \"id\": \"" << r.id << "\",\n";
-        out << "      \"label\": \"" << r.label << "\",\n";
-        out << "      \"status\": \"" << r.status << "\",\n";
-        out << "      \"registered\": " << r.registered << ",\n";
-        out << "      \"passed\": " << r.passed << ",\n";
-        out << "      \"failed\": " << r.failed << ",\n";
-        out << "      \"skipped\": " << r.skipped << ",\n";
-        out << "      \"duration_seconds\": " << r.duration_seconds;
-        if (!r.output.empty()) {
-            out << ",\n      \"output\": \"" << escape_json(r.output) << "\"\n";
-        } else {
-            out << "\n";
-        }
-        out << "    }" << (i + 1 < results.size() ? "," : "") << "\n";
+    const Json document{{"schema_version", 1},
+                        {"timestamp_utc", simrv::util::utc_timestamp()},
+                        {"simrv",
+                         Json{{"version", simrv::buildinfo::kVersion},
+                              {"revision", git_rev(root)}}},
+                        {"host", Json{{"system", host_system}, {"machine", host_machine}}},
+                        {"dependencies", std::move(dependency_json)},
+                        {"configurations",
+                         Json::array({Json{{"arch", arch}, {"compiler", compiler}}})},
+                        {"summary", Json{{"status", summary_status},
+                                          {"passed", total_passed},
+                                          {"failed", total_failed},
+                                          {"skipped", total_skipped},
+                                          {"unavailable", total_unavailable}}},
+                        {"suites", std::move(suite_json)}};
+    out << document.dump(2, ' ', false, Json::error_handler_t::replace) << '\n';
+    if (!out) {
+        std::println(std::cerr, "Failed to write output file: {}", output_file.string());
+        return 1;
     }
-    out << "  ]\n";
-    out << "}\n";
 
     std::println("release-evidence written to {}", output_file.string());
     return 0;

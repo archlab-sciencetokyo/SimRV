@@ -983,23 +983,8 @@ void CPU::run_memory_stage_baremetal(Machine& machine) {
                 ctx.mem_rdata =
                     simrv::memory::MemoryAccess::loadInt(machine.memory_, *this, addr, ctx.funct3);
                 if (funct5 == Funct5Amo::Cas) {
-                    if constexpr (simrv::xlen::kIsXLen64) {
-                        const auto f3 = std::to_underlying(ctx.funct3);
-                        if (f3 == 0) {
-                            ctx.cas_matched = static_cast<uint8_t>(ctx.mem_rdata) ==
-                                              static_cast<uint8_t>(ctx.rrd);
-                        } else if (f3 == 1) {
-                            ctx.cas_matched = static_cast<uint16_t>(ctx.mem_rdata) ==
-                                              static_cast<uint16_t>(ctx.rrd);
-                        } else if (f3 == 2) {
-                            ctx.cas_matched = static_cast<uint32_t>(ctx.mem_rdata) ==
-                                              static_cast<uint32_t>(ctx.rrd);
-                        } else {
-                            ctx.cas_matched = ctx.mem_rdata == ctx.rrd;
-                        }
-                    } else {
-                        ctx.cas_matched = (ctx.mem_rdata == ctx.rrd);
-                    }
+                    ctx.cas_matched =
+                        isa::amocas_scalar_matches(ctx.mem_rdata, ctx.rrd, ctx.funct3);
                 }
             }
             ctx.wb_data = ctx.mem_rdata;

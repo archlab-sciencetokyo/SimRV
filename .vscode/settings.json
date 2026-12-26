@@ -1,0 +1,16 @@
+{
+    "cmake.useCMakePresets": "always",
+    "cmake.configureOnOpen": false,
+    "C_Cpp.default.cppStandard": "c++23",
+    "C_Cpp.clang_format_style": "file",
+    "files.exclude": {
+        "**/build": true,
+        "**/build-*": true,
+        "**/linux-build": true
+    },
+    "search.exclude": {
+        "**/build": true,
+        "**/build-*": true,
+        "**/linux-build": true
+    }
+}

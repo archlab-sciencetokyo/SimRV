@@ -4,6 +4,7 @@
  */
 #include "simrv/tui/panels/StatusBar.hpp"
 
+#include <array>
 #include <format>
 
 #include "simrv/core/Cpu.hpp"
@@ -26,27 +27,26 @@ namespace {
     return std::format("{} {} \033[0m", use_basic_ansi_badges() ? ansi_color : indexed_color, text);
 }
 
-[[nodiscard]] auto speed_control_label(const simrv::core::Machine& machine, const Tui* tui,
-                                       uint64_t kips, bool paused, int width) -> std::string {
-    const bool compact = framework::active_render_context().density == framework::Density::Compact;
-    uint64_t const delay =
-        tui ? tui->step_delay_us_.load(std::memory_order_relaxed)
-            : (machine.telemetry_sink() ? machine.telemetry_sink()->step_delay_us() : 0);
-    if (delay > 0) {
-        double const hz = 1000000.0 / static_cast<double>(delay);
-        if (compact || width < 60)
-            return hz >= 1000.0 ? std::format("{:.0f}kHz", hz / 1000.0)
-                                : std::format("{:.0f}Hz", hz);
-        return hz >= 1000.0 ? std::format("SPEED {:.0f}kHz", hz / 1000.0)
-                            : std::format("SPEED {:.0f}Hz", hz);
+[[nodiscard]] auto format_scaled_rate(uint64_t rate, std::string_view unit) -> std::string {
+    static constexpr std::array<std::string_view, 4> prefixes{"", "K", "M", "G"};
+    double value = static_cast<double>(rate);
+    size_t prefix = 0;
+    while (value >= 1000.0 && prefix + 1 < prefixes.size()) {
+        value /= 1000.0;
+        ++prefix;
     }
-    if (machine.is_realtime_pacing_enabled()) {
-        if (paused) return (compact || width < 60) ? "STEP" : "REALTIME (1x)";
-        return (compact || width < 60) ? "1x RT" : "REALTIME (1x)";
+    return std::format("{:.2f} {}{}", value, prefixes[prefix], unit);
+}
+
+[[nodiscard]] auto speed_control_label(const simrv::core::Machine& machine,
+                                       uint64_t instructions_per_second, uint64_t cycles_per_second,
+                                       double interval_cpi) -> std::string {
+    if (machine.runtime_profile.is_cycle_mode()) {
+        auto label = format_scaled_rate(cycles_per_second, "CPS");
+        label += std::format(" · CPI {:.2f}", interval_cpi);
+        return label;
     }
-    if (paused) return (compact || width < 60) ? "STEP" : "MAX";
-    return (compact || width < 60) ? std::format("{:.1f}M", static_cast<double>(kips) / 1000.0)
-                                   : std::format("{:.1f} MIPS", static_cast<double>(kips) / 1000.0);
+    return format_scaled_rate(instructions_per_second, "IPS");
 }
 
 [[nodiscard]] auto format_metric_count(uint64_t value) -> std::string {
@@ -119,7 +119,12 @@ struct LeftHeaderLayout {
 
 StatusBar::StatusBar(simrv::core::Machine& machine, Tui* tui) : machine_(machine), tui_(tui) {}
 
-void StatusBar::update_kips(uint64_t current_kips) { kips_ = current_kips; }
+void StatusBar::update_throughput(uint64_t instructions_per_second, uint64_t cycles_per_second,
+                                  double interval_cpi) {
+    instructions_per_second_ = instructions_per_second;
+    cycles_per_second_ = cycles_per_second;
+    interval_cpi_ = interval_cpi;
+}
 
 auto StatusBar::is_pos_on_status_badge(int x, int width) const -> bool {
     int const inner_w = std::max(0, width - 2);
@@ -193,10 +198,6 @@ auto StatusBar::get_header_action_at_col(int col, int terminal_width) const -> H
                     .hart_index = (selected + 1) % machine_.num_harts()};
         }
     }
-
-    std::string const speed_label =
-        speed_control_label(machine_, tui_, kips_, paused_, inner_w / 2);
-    if (hit_badge(speed_label)) return {.action = HeaderAction::SetSpeed};
 
     return {};
 }
@@ -777,8 +778,8 @@ auto StatusBar::render_row(int row_idx, int width) -> std::string {
                 " " + header_badge(hart_label, is_wfi ? "\033[46;30m" : "\033[45;37m",
                                    is_wfi ? "\033[48;5;117;38;5;232m" : "\033[48;5;183;38;5;232m");
         }
-        std::string const speed_label =
-            speed_control_label(machine_, tui_, kips_, paused_, inner_w / 2);
+        std::string const speed_label = speed_control_label(machine_, instructions_per_second_,
+                                                            cycles_per_second_, interval_cpi_);
         mode_prefix += " " + header_badge(speed_label, "\033[43;30m", "\033[48;5;223;38;5;232m");
 
         if (tui_) {

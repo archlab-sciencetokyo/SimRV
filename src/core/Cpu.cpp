@@ -30,13 +30,15 @@ void CPU::apply_cpu_model_config(const simrv::pipeline::CpuModelConfig& config) 
         state_.minstret = pipeline_sim.config.startup_instruction_offset;
         clint_mmio.mcycle = pipeline_sim.config.startup_cycle_offset;
     }
-    // BaseCache has bounded 16 KiB / 8-way backing, enough for the shipped FPGA profiles.
+    // BaseCache has bounded runtime backing (up to 32 KiB / 8-way, max 1024 lines).
     // A validated model is required to fit before this point.
     (void)icache.configure(config.instruction_cache.capacity_bytes,
                            config.instruction_cache.associativity,
                            config.instruction_cache.line_bytes);
+    icache.set_indexing_mode(config.instruction_cache.indexing);
     (void)dcache.configure(config.data_cache.capacity_bytes, config.data_cache.associativity,
                            config.data_cache.line_bytes);
+    dcache.set_indexing_mode(config.data_cache.indexing);
     const simrv::cache::TimingLevelConfig instruction_level{
         .capacity_bytes = config.instruction_front_cache.capacity_bytes,
         .associativity = config.instruction_front_cache.associativity,
@@ -111,7 +113,7 @@ void CPU::TLB_flush() {
     tlb.flush();
     decode_cache.flush();
     block_cache.flush();
-    if (!machine_ || machine_->runtime_profile.is_cycle_mode()) {
+    if (icache.is_vivt_tagging() || (!machine_ || machine_->runtime_profile.is_cycle_mode())) {
         icache.flush();
         instruction_cache_timing.flush();
     }
@@ -292,6 +294,7 @@ void CPU::plic_set_irq(simrv::xlen::IrqNumber irq_num, int state) {
 }
 
 void CPU::raise_exception(simrv::xlen::TrapCause cause, simrv::xlen::CsrValue tval) {
+    ++trap_epoch_;
     const auto old_virt = state_.virt;
     const auto old_xlen = state_.regs.xlen;
     const auto old_mstatus = state_.mstatus;

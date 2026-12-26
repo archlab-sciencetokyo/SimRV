@@ -2,7 +2,7 @@
 name: Feature request
 about: Suggest an improvement or a new capability
 title: ''
-labels: ''
+labels: 'type:feature'
 assignees: ''
 
 ---

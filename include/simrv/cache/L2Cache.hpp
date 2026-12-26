@@ -11,9 +11,9 @@ namespace simrv::cache {
 
 /**
  * @class L2Cache
- * @brief Intermediate unified Level-2 Cache (default 64 KiB, 64-byte lines, 8 ways).
+ * @brief Intermediate unified Level-2 Cache (up to 128 KiB with 16-byte lines, 8 ways).
  */
-class L2Cache : public BaseCache<4096, 64, 8> {
+class L2Cache : public BaseCache<8192, 64, 8> {
    public:
     L2Cache() = default;
 

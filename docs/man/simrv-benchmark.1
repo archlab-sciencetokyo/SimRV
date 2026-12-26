@@ -8,11 +8,30 @@ simrv-benchmark \- run and compare native SimRV benchmarks
 .br
 .B simrv-benchmark compare
 .I baseline.json candidate.json
+.RI [ --allow-incompatible ]
 .SH DESCRIPTION
 .B simrv-benchmark
 runs guest workloads with SimRV, optionally compares results with Spike, and
 exports measurements as JSON. Comparison mode computes speedup from two saved
-benchmark results.
+benchmark results using the median MIPS values. Reports include per-run samples,
+summary statistics, timing scope, workload hash, run contract, host fingerprint,
+a UTC timestamp, and SimRV build metadata. Spike comparisons require \fB--isa\fR
+so both simulators use the same ISA. In comparison mode both tools run as child
+processes; timing starts before process creation and ends at process exit, so it
+includes simulator startup, initialization, ELF loading, guest execution, and
+shutdown. Without an explicit instruction limit, SimRV first measures the
+workload's completion count, then both simulators run with that same fixed
+instruction limit. SimRV's reported retired count is checked against the limit;
+Spike's reported count is checked when its build exposes minstret.
+Standalone SimRV timing remains in-process and excludes initialization and ELF
+loading.
+Set \fB--vlen\fR to use the same vector length in both simulators; this requires
+a Spike build that accepts \fB--varch\fR.
+Samples shorter than 100 ms are sensitive to startup and host scheduling costs.
+Increase the instruction limit or choose a longer workload to estimate sustained
+throughput; more repetitions expose variability but do not remove startup cost.
+The tool flags timing CV above 5 percent for investigation. CV is unavailable
+with fewer than two measured runs.
 .SH OPTIONS
 .TP
 .B \-\-runs \fIN\fR, \-\-warmup \fIN\fR
@@ -26,19 +45,45 @@ selects cycle-accurate mode.
 Run in-process microbenchmarks.
 .TP
 .B \-\-spike [\fIPATH\fR]
-Compare against Spike, using the supplied executable or automatic discovery.
+Compare against Spike, using the supplied executable or automatic discovery. Requires \fB--isa\fR.
 .TP
 .B \-\-suite \fINAME\fR
 Run a standard benchmark suite.
 .TP
 .B \-e, \-\-limit \fIN\fR
-Set the instruction execution limit.
+Set the instruction execution limit for both simulators.
 .TP
 .B \-\-isa \fIISA\fR, \-\-vlen \fIBITS\fR
 Override the guest ISA or vector register length.
 .TP
 .B \-\-json \fIPATH\fR
 Write benchmark measurements as JSON.
+.br
+The report identifies SimRV timing as machine initialization and guest execution,
+when running SimRV alone. In Spike comparison mode both SimRV and Spike are
+launched as child processes and their process launch and guest execution are
+timed. A multi-workload suite writes one report per workload using the requested
+JSON path as a filename prefix.
+.TP
+.B \-\-simrv \fIPATH\fR
+Choose the SimRV executable used for process-level Spike comparisons. By
+default, the tool looks beside itself and then in \fBPATH\fR.
+.TP
+.B \-\-cpu \fIN\fR
+On Linux, pin both comparison processes to CPU N. Host power settings are not
+changed.
+.TP
+.B compare \fIBASELINE CANDIDATE\fR [\fB--allow-incompatible\fR]
+Reject reports with different workload, run contract, timing scope, compiler,
+build type, or host fingerprint. The explicit flag permits exploratory comparison
+of reports that do not match.
+.TP
+.B compare \fIBASELINE CANDIDATE\fR [\fB--allow-mode-change\fR]
+Compare standalone fast (IA) and cycle-accurate reports when all other run
+metadata matches. The option only allows the execution mode to differ.
+.TP
+.B \-\-version
+Display the SimRV version and exit.
 .TP
 .B \-h, \-\-help
 Display help and exit.
