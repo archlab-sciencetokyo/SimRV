@@ -196,8 +196,10 @@ jobs:
               "$RUNNER_TEMP/ruby-3.4.12/bin/gem" install bundler --version 4.0.24 \
                 --install-dir "$RUNNER_TEMP/act-gems" --no-document
           fi
-          if ! (cd "$ACT_DIR/framework/src/act/data" && bundle check >/dev/null 2>&1); then
-            (cd "$ACT_DIR/framework/src/act/data" && bundle install)
+          if [[ -f "$ACT_DIR/framework/src/act/data/Gemfile" ]]; then
+            if ! (cd "$ACT_DIR/framework/src/act/data" && bundle check >/dev/null 2>&1); then
+              (cd "$ACT_DIR/framework/src/act/data" && bundle install)
+            fi
           fi
 
       - name: Generate and run full RVA23 ACT4 suite

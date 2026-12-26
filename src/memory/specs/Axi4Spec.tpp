@@ -232,7 +232,7 @@ auto TemplatedBus<Spec>::process_axi4_request(
             if (is_mmio) burst_beats = 1;
 
             const Axi4Aw aw{.id = tx_id,
-                            .addr = burst_addr,
+                            .addr = static_cast<simrv::xlen::Address>(burst_addr),
                             .len = static_cast<uint8_t>(burst_beats - 1U),
                             .size = size_to_axi_size(static_cast<uint8_t>(beat_width)),
                             .burst = AxiBurst::Incr};
