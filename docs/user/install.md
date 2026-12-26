@@ -8,7 +8,7 @@ a source-level validation target and are not distributed separately.
 | Host | Architectures | Release artifacts |
 | --- | --- | --- |
 | Linux | `x86_64`, `aarch64` | RPM and DEB bundles, plus runtime-only static musl archives for both architectures. |
-| macOS | `arm64`, `x86_64` | Archives with the simulator and companion binaries. They require Homebrew's Boost and libslirp libraries. |
+| macOS | `arm64` | Archives with the simulator and companion binaries. They require Homebrew's Boost and libslirp libraries. |
 | Windows | Use Linux builds in WSL2 | SimRV relies on POSIX terminal I/O, file descriptors, polling, and process APIs; it has no native Windows build. |
 
 The `aarch64` Linux archive targets the generic ARMv8-A baseline. VirtIO-FS directory sharing is

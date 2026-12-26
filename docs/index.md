@@ -47,7 +47,7 @@ Download the portable archive or native package bundle from
 
 ### 1. Host Platforms and Source Builds
 
-Release artifacts support Linux (`x86_64`, `aarch64`) and macOS (`x86_64`, `arm64`). Linux has
+Release artifacts support Linux (`x86_64`, `aarch64`) and macOS (`arm64`). Linux has
 RPM and DEB package bundles plus static musl archives; macOS archives include the simulator and
 companion binaries. VirtIO-FS directory sharing is Linux-only. User-mode networking uses libslirp
 on Linux and macOS. SimRV relies on POSIX terminal I/O, file-descriptor, polling, and process APIs
