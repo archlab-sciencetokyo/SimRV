@@ -283,15 +283,20 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                             .prediction = writeback->prediction,
                         };
                         branch_predictor.update(feedback);
+                        const bool jalr_unresolved =
+                            (writeback->context.opcode == isa::Opcode::Jalr &&
+                             !writeback->prediction.btb_hit && !writeback->prediction.ras_hit);
                         const bool dir_mispredict =
                             (writeback->context.tkn != writeback->prediction.predicted_taken);
                         const bool target_mispredict =
                             writeback->context.tkn &&
                             (target != writeback->prediction.predicted_target);
                         trace_branch(writeback->context, writeback->prediction, target,
-                                     dir_mispredict || target_mispredict);
-                        if (dir_mispredict || target_mispredict) {
-                            record_hpm_event(HpmEvent::BranchMispredict);
+                                     dir_mispredict || target_mispredict || jalr_unresolved);
+                        if (dir_mispredict || target_mispredict || jalr_unresolved) {
+                            if (dir_mispredict || target_mispredict) {
+                                record_hpm_event(HpmEvent::BranchMispredict);
+                            }
                             branch_predictor.restore_speculation(writeback->prediction);
                             pipe.fetch->invalidate();
                             pipe.control_flush = true;
@@ -398,7 +403,8 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                 pipe.initialized = true;
                 return;
             }
-            if (is_wfi && (state_.mip & state_.mie) == 0) {
+            if (is_wfi && (state_.mip & state_.mie) == 0 &&
+                (machine.num_harts() > 1 || state_.mie != 0)) {
                 wfi_quiescent_ = true;
             }
             if (was_serializing) {
@@ -610,16 +616,22 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                         };
                         branch_predictor.update(feedback);
 
+                        const bool jalr_unresolved =
+                            (execute->context.opcode == isa::Opcode::Jalr &&
+                             !execute->prediction.btb_hit && !execute->prediction.ras_hit);
                         const bool dir_mispredict =
                             (execute->context.tkn != execute->prediction.predicted_taken);
                         const bool target_mispredict =
                             execute->context.tkn &&
                             (target != execute->prediction.predicted_target);
-                        const bool mispredict = dir_mispredict || target_mispredict;
+                        const bool mispredict =
+                            dir_mispredict || target_mispredict || jalr_unresolved;
                         trace_branch(execute->context, execute->prediction, target, mispredict);
 
                         if (mispredict) {
-                            record_hpm_event(HpmEvent::BranchMispredict);
+                            if (dir_mispredict || target_mispredict) {
+                                record_hpm_event(HpmEvent::BranchMispredict);
+                            }
                             branch_predictor.restore_speculation(execute->prediction);
                             flush_to(target);
                         }
@@ -744,16 +756,22 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                             };
                             branch_predictor.update(feedback);
 
+                            const bool jalr_unresolved =
+                                (decode->context.opcode == isa::Opcode::Jalr &&
+                                 !decode->prediction.btb_hit && !decode->prediction.ras_hit);
                             const bool dir_mispredict =
                                 (decode->context.tkn != decode->prediction.predicted_taken);
                             const bool target_mispredict =
                                 decode->context.tkn &&
                                 (target != decode->prediction.predicted_target);
-                            const bool mispredict = dir_mispredict || target_mispredict;
+                            const bool mispredict =
+                                dir_mispredict || target_mispredict || jalr_unresolved;
                             trace_branch(decode->context, decode->prediction, target, mispredict);
 
                             if (mispredict) {
-                                record_hpm_event(HpmEvent::BranchMispredict);
+                                if (dir_mispredict || target_mispredict) {
+                                    record_hpm_event(HpmEvent::BranchMispredict);
+                                }
                                 branch_predictor.restore_speculation(decode->prediction);
                                 // The resolving instruction itself occupies the combined ID/EX
                                 // stage. Only the younger fetch-stage instruction is squashed.

@@ -563,7 +563,7 @@ auto TrapController::dispatch_trap(CPU& cpu, const TrapDescriptor& desc) -> Trap
                 (exception == std::to_underlying(isa::ExceptionCode::GuestInstructionPageFault) ||
                  exception == std::to_underlying(isa::ExceptionCode::GuestLoadPageFault) ||
                  exception == std::to_underlying(isa::ExceptionCode::GuestStorePageFault));
-            state.mtval2 = guest_page_fault ? (cpu.active_context().pending_htval >> 2U) : 0;
+            state.mtval2 = guest_page_fault ? cpu.active_context().pending_htval : 0;
             state.mtinst = 0;
         }
         state.mstatus = mstatus_with_mpp(state.mstatus, source_mode);
