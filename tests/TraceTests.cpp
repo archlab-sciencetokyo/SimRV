@@ -38,7 +38,7 @@
 #include "simrv/util/Timestamp.hpp"
 
 namespace {
-using simrv::core::ExecutionEngine;
+using simrv::core::ExecutionMode;
 using simrv::core::Machine;
 
 template <typename T>
@@ -155,12 +155,12 @@ void test_retirement_context_and_call_trace() {
         std::ofstream guest(guest_path, std::ios::binary);
         guest << "abc";
     }
-    const std::array engines = {ExecutionEngine::InstructionFast,
-                                ExecutionEngine::InstructionObservable, ExecutionEngine::CycleFast};
+    const std::array engines = {ExecutionMode::InstructionAccurate,
+                                ExecutionMode::InstructionAccurate, ExecutionMode::CycleAccurate};
     for (size_t i = 0; i < engines.size(); ++i) {
         simrv::core::MachineConfig config;
         config.files.binary_path = guest_path.string();
-        if (engines[i] == ExecutionEngine::CycleFast) config.debug.trace_level = 4;
+        if (engines[i] == ExecutionMode::CycleAccurate) config.debug.trace_level = 4;
         Machine machine(config);
         std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
         std::memcpy(ram.data(), kProgram.data(), sizeof(kProgram));
@@ -168,7 +168,7 @@ void test_retirement_context_and_call_trace() {
         machine.primary_hart().machine_ = &machine;
         machine.primary_hart().reset();
         machine.primary_hart().state().pc = simrv::xlen::VirtAddr{kPc};
-        machine.runtime_profile.engine = engines[i];
+        machine.runtime_profile.mode = engines[i];
         const auto path = trace_path(std::to_string(i));
         machine.trace().set_command_line(
             {"simrv", "--arch-trace", path.string(), "guest\"image.elf"});
@@ -209,7 +209,7 @@ void test_retirement_context_and_call_trace() {
                        line.find("\"mode\":\"M\"") == std::string::npos;
             }))
             std::abort();
-        if (engines[i] == ExecutionEngine::CycleFast) {
+        if (engines[i] == ExecutionMode::CycleAccurate) {
             const auto stalls = read_trace(sibling_path(path, "pipeline.jsonl"));
             if (stalls.empty() || std::none_of(stalls.begin(), stalls.end(), [](const auto& line) {
                     return line.find("\"event\":\"pipeline_stall\"") != std::string::npos;
@@ -312,8 +312,8 @@ void test_vector_register_write_json_quoting() {
     simrv::pipeline::PipelineContext retiring{};
     retiring.trace_sequence = 1;
     retiring.cpc = simrv::xlen::VirtAddr{kPc};
-    retiring.ir = (0x00U << 26U) | (1U << 25U) | (2U << 20U) | (3U << 15U) | (3U << 12U) |
-                  (1U << 7U) | 0x57U;
+    retiring.ir =
+        (0x00U << 26U) | (1U << 25U) | (2U << 20U) | (3U << 15U) | (3U << 12U) | (1U << 7U) | 0x57U;
     retiring.rd = static_cast<simrv::xlen::RegId>(1);
     retiring.op_id = simrv::isa::VADD_VI;
     retiring.traits.writes_vec = true;
@@ -1039,7 +1039,7 @@ void test_software_mmio_interrupt_bus_completion_fixture() {
     const auto path = fixture_dir / "retire.jsonl";
     g_retirement_indexes.push_back(fixture_dir / "retire.index.jsonl");
     machine.trace().init_architecture_trace(path.string());
-    machine.runtime_profile.engine = ExecutionEngine::InstructionObservable;
+    machine.runtime_profile.mode = ExecutionMode::InstructionAccurate;
     // The test tohost address is backed by RAM here. Its value is consumed as an HTIF
     // command at the end of the cycle, so run a fixed number of cycles through completion.
     for (size_t cycle = 0; cycle < 5; ++cycle) {

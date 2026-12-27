@@ -384,8 +384,8 @@ auto SettingsModal::submit(const SettingsDraft& draft, simrv::core::Machine& mac
                                                     bool)>& confirm_reconfiguration) -> bool {
     // 1. General & UI settings
     machine.runtime_profile.interaction = simrv::core::InteractionMode::Tui;
-    const auto target_engine = simrv::core::select_execution_engine(
-        draft.cycle_accurate, machine.runtime_profile.interaction);
+    const auto target_mode = draft.cycle_accurate ? simrv::core::ExecutionMode::CycleAccurate
+                                                  : simrv::core::ExecutionMode::InstructionAccurate;
     if (draft.high_contrast != machine.high_contrast_enabled()) {
         set_high_contrast(draft.high_contrast);
         machine.set_high_contrast_enabled(draft.high_contrast);
@@ -466,10 +466,10 @@ auto SettingsModal::submit(const SettingsDraft& draft, simrv::core::Machine& mac
             confirm_reconfiguration(std::move(next), draft.sys_config, draft.cycle_accurate);
             return false;
         }
-        machine.switch_execution_engine(target_engine);
+        machine.switch_execution_mode(target_mode);
         (void)machine.stage_reconfiguration(std::move(next));
     } else {
-        machine.switch_execution_engine(target_engine);
+        machine.switch_execution_mode(target_mode);
         // 3. System Microarchitecture applies immediately only when no machine restart is needed.
         if (cpu_model_changed) SystemConfigModal::submit(draft.sys_config, machine);
     }

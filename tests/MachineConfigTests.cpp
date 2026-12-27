@@ -181,7 +181,7 @@ auto main() -> int {
         std::istringstream profile{
             "[smp]\n"
             "hart_count = 4\n"
-            "mode = cycle-oriented\n"
+            "mode = multi-threaded\n"
             "synchronization_quantum = 23\n"
             "[smp.cluster.0]\n"
             "harts = 0, 1\n"
@@ -575,9 +575,12 @@ auto main() -> int {
                                            trace_args_str[2].data(), trace_args_str[3].data(),
                                            trace_args_str[4].data()};
         auto parsed = simrv::util::parse_command_line(trace_args);
-        expect(parsed.has_value() && parsed->options.fn_archtrace == "trace.jsonl" &&
-                   parsed->options.execution_mode == simrv::util::RequestedExecutionMode::Detailed,
-               "--arch-trace selects detailed execution and retains its output path");
+        expect(
+            parsed.has_value() && parsed->options.fn_archtrace == "trace.jsonl" &&
+                parsed->options.execution_mode == simrv::core::ExecutionMode::InstructionAccurate &&
+                simrv::util::resolve_runtime_profile(parsed->options).tracing &&
+                !simrv::util::resolve_runtime_profile(parsed->options).allows_fast_batch(),
+            "--arch-trace preserves IA mode, enables tracing, and disables fast-batching");
         if (parsed) {
             const auto cfg = parsed->options.to_machine_config();
             expect(cfg.debug.architecture_trace_path == "trace.jsonl",
@@ -611,12 +614,13 @@ auto main() -> int {
             for (auto& arg : args) argv.push_back(arg.data());
             const auto parsed =
                 simrv::util::parse_command_line(std::span<char* const>{argv.data(), argv.size()});
-            expect(parsed.has_value() &&
-                       parsed->options.execution_mode ==
-                           simrv::util::RequestedExecutionMode::CycleAccurate &&
-                       simrv::util::resolve_runtime_profile(parsed->options).engine ==
-                           simrv::core::ExecutionEngine::CycleFast,
-                   message);
+            expect(
+                parsed.has_value() &&
+                    parsed->options.execution_mode == simrv::core::ExecutionMode::CycleAccurate &&
+                    simrv::util::resolve_runtime_profile(parsed->options).mode ==
+                        simrv::core::ExecutionMode::CycleAccurate &&
+                    simrv::util::resolve_runtime_profile(parsed->options).tracing,
+                message);
         };
         expect_cycle_trace_mode({"SimRV", "--mode", "cycle-accurate", "--arch-trace",
                                  "retire.jsonl", "-m", "guest.bin"},
@@ -624,6 +628,10 @@ auto main() -> int {
         expect_cycle_trace_mode({"SimRV", "--arch-trace", "retire.jsonl", "--mode",
                                  "cycle-accurate", "-m", "guest.bin"},
                                 "--arch-trace preserves a cycle-accurate mode specified after it");
+        expect_cycle_trace_mode({"SimRV", "--mode", "cycle-accurate", "--trace", "-m", "guest.bin"},
+                                "--trace preserves a cycle-accurate mode specified first");
+        expect_cycle_trace_mode({"SimRV", "--trace", "--mode", "cycle-accurate", "-m", "guest.bin"},
+                                "--trace preserves a cycle-accurate mode specified after it");
     }
     {
         std::array<std::string, 4> trace_flag_str = {"SimRV", "--trace", "-m", "guest.bin"};

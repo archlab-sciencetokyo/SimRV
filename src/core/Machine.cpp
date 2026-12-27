@@ -1440,24 +1440,26 @@ void Machine::reset_state() {
     }
 }
 
-void Machine::switch_execution_engine(ExecutionEngine engine) {
-    if (runtime_profile.engine == engine) return;
+void Machine::switch_execution_mode(ExecutionMode mode) {
+    if (runtime_profile.mode == mode) return;
     if (runner_started_.load(std::memory_order_acquire) && is_running()) {
-        post_control([engine](Machine& m) { m.switch_execution_engine_sync(engine); });
+        post_control([mode](Machine& m) { m.switch_execution_mode_sync(mode); });
     } else {
-        switch_execution_engine_sync(engine);
+        switch_execution_mode_sync(mode);
     }
 }
 
-void Machine::switch_execution_engine_sync(ExecutionEngine engine) {
-    if (runtime_profile.engine == engine) return;
+void Machine::switch_execution_mode_sync(ExecutionMode mode) {
+    if (runtime_profile.mode == mode) return;
 
-    // Workers can be waiting on different synchronization primitives in each engine.
+    // Workers can be waiting on different synchronization primitives in each mode.
     // Stop them before resetting per-hart state, then start them with the new policy.
     const bool restart_runner = runner_started_.load(std::memory_order_acquire);
     if (restart_runner) stop_runner();
 
-    const bool to_cycle = is_cycle_engine(engine);
+    runtime_profile.mode = mode;
+    const bool to_cycle = is_cycle_mode(mode);
+    const bool record_snapshots = runtime_profile.records_cycle_history();
     for (size_t i = 0; i < num_harts(); ++i) {
         auto& cpu = hart(i);
         const auto hart_id = cpu.hart_id();
@@ -1473,9 +1475,7 @@ void Machine::switch_execution_engine_sync(ExecutionEngine engine) {
             cpu.instruction_cache_timing.flush();
             cpu.branch_predictor.configure(cpu.pipeline_sim.config.branch_predictor);
             cpu.branch_predictor.reset();
-            cpu.pipeline_sim.config.record_snapshots =
-                is_observable_engine(engine) ||
-                (engine == ExecutionEngine::CycleFast && runtime_profile.gdb);
+            cpu.pipeline_sim.config.record_snapshots = record_snapshots;
         } else {
             cpu.pipeline_sim.config.record_snapshots = false;
             cpu.decode_cache.flush();
@@ -1490,7 +1490,6 @@ void Machine::switch_execution_engine_sync(ExecutionEngine engine) {
         }
     }
 
-    runtime_profile.engine = engine;
     publish_tui_execution_snapshot();
     if (restart_runner) start_runner();
 
