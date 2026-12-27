@@ -404,9 +404,9 @@ class Machine final : public core::IInterruptController {
                                      std::string_view source, uint64_t cycle);
     /// Reset runtime state flags and CPU state.
     void reset_state();
-    /// Dynamically switch execution engine (e.g. IA <-> CA) without reloading/rebooting.
-    void switch_execution_engine(ExecutionEngine engine);
-    void switch_execution_engine_sync(ExecutionEngine engine);
+    /// Dynamically switch execution mode (IA <-> CA) without reloading/rebooting.
+    void switch_execution_mode(ExecutionMode mode);
+    void switch_execution_mode_sync(ExecutionMode mode);
 
     std::atomic<uint64_t> tohost{0};  // Host communication register (always 64-bit for HTIF).
     std::atomic<bool> tohost_low_word_pending_{false};

@@ -22,8 +22,8 @@ int main() {
     const auto root = simrv::test::resolve_repo_root();
     const char* tools_bin_env = std::getenv("SIMRV_TOOLS_BIN");
     const auto tools_bin = tools_bin_env != nullptr
-        ? std::filesystem::path(tools_bin_env)
-        : root / std::format("build/rv{}-release/simrv-tools", kXlen);
+                               ? std::filesystem::path(tools_bin_env)
+                               : root / std::format("build/rv{}-release/simrv-tools", kXlen);
     const auto hello_elf = simrv::test::find_example_elf("hello", kXlen);
     const auto arithmetic_elf = simrv::test::find_example_elf("arithmetic", kXlen);
     const auto traps_elf = simrv::test::find_example_elf("traps", kXlen);
@@ -46,8 +46,7 @@ int main() {
 
         auto res_isa = run({"--isa-info"});
         expect(res_isa.exit_code == 0_i);
-        expect(res_isa.stdout_output.contains("RVA23") ||
-               res_isa.stdout_output.contains("RVI20"));
+        expect(res_isa.stdout_output.contains("RVA23") || res_isa.stdout_output.contains("RVI20"));
     };
 
     "tier1: built-in third-party notices"_test = [&] {
@@ -71,7 +70,8 @@ int main() {
         auto res = run(
             {"--cli", "--baremetal", "-m", hello_elf->string(), "--mode", mode, "--steps", "200"});
         expect(res.exit_code == 0_i);
-    } | std::vector<std::string>{"fast", "detailed", "cycle-accurate"};
+    } | std::vector<std::string>{"instruction-accurate", "ia", "fast", "detailed",
+                                 "cycle-accurate",       "ca"};
 
     "tier1: pipeline models"_test = [&](const std::string& pipe) {
         if (!hello_elf) return;
@@ -106,8 +106,8 @@ int main() {
         simrv::test::ScopedTempDir temp_dir("disk_e2e");
         auto disk_file = temp_dir.path() / "esp.img";
 
-        auto res = run_tools({"disk", "create", disk_file.string(), "--kernel",
-                              hello_elf->string()});
+        auto res =
+            run_tools({"disk", "create", disk_file.string(), "--kernel", hello_elf->string()});
         expect(res.exit_code == 0_i);
         expect(std::filesystem::is_regular_file(disk_file));
         expect(std::filesystem::file_size(disk_file) >= 64 * 1024 * 1024);

@@ -17,7 +17,8 @@ Directory containing generated ACT4 ELF files. Required.
 Select the SimRV executable.
 .TP
 .B \-\-mode \fIMODE\fR
-Select \fBinstruction-fast\fR (default) or \fBcycle-accurate\fR execution.
+Select \fBinstruction-accurate\fR (default; aliases: \fBia\fR, \fBfast\fR) or
+\fBcycle-accurate\fR (alias: \fBca\fR) execution.
 .TP
 .B \-\-report \fIPATH\fR
 Write the evaluation report as JSON.
@@ -32,7 +33,7 @@ Set the vector register length or timeout for each test.
 Limit the number of failure details printed.
 .TP
 .B \-\-compare-detailed-on-failure
-Rerun each failed test with instruction-detailed execution and report whether that run passes.
+Rerun each failed test in unbatched instruction-accurate (\fB--detailed\fR) mode and report whether that run passes.
 The original fast-mode result remains authoritative for the suite totals and exit status.
 .TP
 .B \-\-filter \fIPATTERN\fR

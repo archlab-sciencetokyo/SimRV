@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "simrv/core/BuildInfo.hpp"
+#include "simrv/core/RuntimeProfile.hpp"
 #include "simrv/util/Json.hpp"
 
 namespace {
@@ -46,7 +47,9 @@ void print_help(const char* prog) {
         "  --vector-tests-dir <PATH>   Path to chipsalliance/riscv-vector-tests repository");
     std::println("\nOptional Options:");
     std::println("  --vlen <N>                  Vector register length in bits (default: 256)");
-    std::println("  --mode <MODE>               fast (default) or cycle-accurate");
+    std::println(
+        "  --mode <MODE>               instruction-accurate (default; aliases: ia, fast) or "
+        "cycle-accurate (ca)");
     std::println("  --timeout <SEC>             Per-test execution timeout (default: 10)");
     std::println("  --generator-timeout <SEC>   Corpus generation timeout (default: 600)");
     std::println(
@@ -242,7 +245,7 @@ struct TestContext {
     int xlen = 64;
     int vlen = 256;
     std::string vector_tests_dir;
-    std::string mode = "fast";
+    std::string mode = "instruction-accurate";
     double timeout = 10.0;
 };
 
@@ -329,6 +332,8 @@ auto compile_and_run_test(const TestContext& ctx) -> SingleTestResult {
     }
     if (ctx.mode == "cycle-accurate") {
         sim_cmd.insert(sim_cmd.end(), {"--mode", "cycle-accurate"});
+    } else if (!ctx.mode.empty() && ctx.mode != "instruction-accurate") {
+        sim_cmd.insert(sim_cmd.end(), {"--mode", ctx.mode});
     }
 
     ProcessResult sim_res = run_cmd(sim_cmd, ctx.timeout);
@@ -373,7 +378,7 @@ int main(int argc, char* argv[]) {
     std::string generator_path;
     std::string configs_path;
     std::string report_path;
-    std::string mode = "fast";
+    std::string mode = "instruction-accurate";
     double timeout = 10.0;
     double generator_timeout = 600.0;
 
@@ -403,11 +408,15 @@ int main(int argc, char* argv[]) {
             } else if (arg == "--vlen" && i + 1 < argc) {
                 vlen = std::stoi(argv[++i]);
             } else if (arg == "--mode" && i + 1 < argc) {
-                mode = argv[++i];
-                if (mode != "fast" && mode != "cycle-accurate") {
-                    std::println(stderr, "Invalid vector execution mode: {}", mode);
+                const auto parsed = simrv::core::parse_execution_mode(argv[++i]);
+                if (!parsed) {
+                    std::println(stderr,
+                                 "Invalid vector execution mode: {} (supported: "
+                                 "instruction-accurate, cycle-accurate; aliases: ia, ca, fast)",
+                                 argv[i]);
                     return 2;
                 }
+                mode = std::string(simrv::core::execution_mode_name(parsed->mode));
             } else if (arg == "--timeout" && i + 1 < argc) {
                 timeout = std::stod(argv[++i]);
                 if (timeout <= 0) {

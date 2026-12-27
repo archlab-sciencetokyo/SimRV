@@ -938,7 +938,7 @@ jobs:
           createrepo_c rpm-packages
           test -f rpm-packages/repodata/repomd.xml
           grep -q 'type="primary"' rpm-packages/repodata/repomd.xml
-          (cd deb-packages && dpkg-scanpackages . /dev/null > Packages)
+          (cd deb-packages && dpkg-scanpackages --multiversion . /dev/null > Packages)
           test "$(grep -c '^Package: ' deb-packages/Packages)" -eq 8
           grep -q '^Package: simrv-devel$' deb-packages/Packages
           grep -q '^Filename: \./simrv' deb-packages/Packages
@@ -950,7 +950,7 @@ jobs:
           cp staging/SimRV-linux-x86_64-v${VERSION}.tar.gz dist/
           cp staging/SimRV-linux-aarch64-v${VERSION}.tar.gz dist/
           cp staging/SimRV-macos-arm64-v${VERSION}.tar.gz dist/
-          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 6
+          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 5
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SimRV-release-assets

@@ -71,7 +71,7 @@ SoC profiles can describe homogeneous hart groups and their shared cache hierarc
 ```ini
 [smp]
 hart_count = 4
-mode = "cycle-accurate" # or "cycle-oriented"
+mode = "single-threaded" # or "multi-threaded"
 synchronization_quantum = 64
 
 [smp.cluster.0]

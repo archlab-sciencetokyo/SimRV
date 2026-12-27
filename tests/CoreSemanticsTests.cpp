@@ -787,7 +787,7 @@ void test_hosted_rv32_cycle_accurate_alu_width() {
         machine.set_ram_for_testing(ram);
         machine.memory().initialize_mmu();
         cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         auto& state = cpu.state();
         state.misa =
             (state.misa & ~(simrv::xlen::CsrValue{3} << 62U)) | (simrv::xlen::CsrValue{1} << 62U);
@@ -5612,7 +5612,7 @@ struct Wave2TestEnv {
     Wave2TestEnv() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
         auto& cpu = machine.primary_hart();
         cpu.reset();
         cpu.state().priv = simrv::xlen::PrivilegeLevel::Machine;
@@ -6715,7 +6715,7 @@ void test_ga_audit_regressions() {
         c.state().enabled_extensions.set(simrv::isa::MultiLetterExtension::Zhinx);
         c.state().refresh_misa_status();
         c.sync_decode_context();
-        env.machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+        env.machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
 
         const uint32_t fadd_s_x12 =
             (0x00U << 25U) | (11U << 20U) | (10U << 15U) | (0U << 12U) | (12U << 7U) | 0x53U;
@@ -6755,11 +6755,11 @@ void test_ga_audit_regressions() {
         const uint32_t ir_sm4 = enc::sm4ed(10, 11, 12, 2);
         c.state().regs.write(simrv::xlen::RegId::A1, 0x01234567U);
         c.state().regs.write(simrv::xlen::RegId::A2, 0x89ABCDEFU);
-        env.machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionObservable;
+        env.machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
         expect(env.run_32(ir_sm4), "SM4ED bs=2 executes in detailed mode");
         const auto expected_a0 = c.state().regs.read(simrv::xlen::RegId::A0);
 
-        env.machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        env.machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         c.reset();
         c.state().enabled_extensions.set(simrv::isa::MultiLetterExtension::Zksed);
         c.state().refresh_misa_status();
@@ -6794,7 +6794,7 @@ void test_ga_audit_regressions() {
         c.state().refresh_misa_status();
         c.state().initialize_lower_xlen_fields();
         c.sync_decode_context();
-        env.machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionObservable;
+        env.machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
         const bool ok = env.run_16(enc::cm_mva01s(2, 1));
         expect(!ok && c.state().mcause ==
                           static_cast<simrv::xlen::CsrValue>(ExceptionCode::IllegalInstruction),
@@ -6814,7 +6814,7 @@ void test_ga_audit_regressions() {
         c.state().enabled_extensions.set(simrv::isa::MultiLetterExtension::Zvfbfwma);
         c.state().refresh_misa_status();
         c.sync_decode_context();
-        env.machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionObservable;
+        env.machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
 
         auto& regs = c.state().regs;
         auto& v1 = regs.read_vector(simrv::xlen::to_vec_reg_id(static_cast<simrv::xlen::RegId>(1)));
