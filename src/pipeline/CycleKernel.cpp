@@ -190,11 +190,17 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
     auto trap_at_retirement = [&](CycleInstructionSlot& slot) {
         const auto cause = slot.context.pending_exception.value_or(ExceptionCode::MisalignedFetch);
         const auto tval = slot.context.pending_tval;
+        const auto htval = slot.context.pending_htval;
+        const auto htinst = slot.context.pending_htinst;
+        const bool hv_mem_fault = slot.context.hypervisor_memory_access_fault;
         state_.pc = slot.context.cpc;
         cancel_port(simrv::memory::TlPort::Instruction);
         cancel_port(simrv::memory::TlPort::Data);
         pipe.reset();
         ca_state.reset_instruction();
+        pipeline_context.pending_htval = htval;
+        pipeline_context.pending_htinst = htinst;
+        pipeline_context.hypervisor_memory_access_fault = hv_mem_fault;
         raise_exception(static_cast<simrv::xlen::TrapCause>(cause), tval);
         pipe.fetch_pc = state_.pc;
         pipe.initialized = true;

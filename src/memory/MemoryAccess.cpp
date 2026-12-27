@@ -573,6 +573,13 @@ auto MemoryAccess::target_read(MemorySubsystem& mem, core::CPU& cpu, simrv::xlen
     if (simrv::compiler::likely(!cpu.active_context().pending_exception.has_value()) &&
         simrv::compiler::likely(eff_priv == kPrivMachine || !translation_enabled) &&
         simrv::compiler::likely(geometry.contains(simrv::xlen::PhysAddr{eff_vaddr}, size_bytes))) {
+        if (simrv::compiler::unlikely(!core::pmp::check_access(
+                cpu.state(), simrv::xlen::PhysAddr{eff_vaddr}, size_bytes, pmp_req, eff_priv))) {
+            cpu.active_context().pending_exception =
+                (is_amo && !is_lr) ? ExceptionCode::FaultStore : ExceptionCode::FaultLoad;
+            cpu.active_context().pending_tval = v_addr.raw();
+            return 0;
+        }
         return issue_read(eff_vaddr);
     }
 
