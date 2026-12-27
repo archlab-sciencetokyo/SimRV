@@ -569,12 +569,9 @@ static void test_logical_breakpoints_and_watchpoints() {
     EXPECT_EQ(client.transact(std::format("Z3,{:x},4", (base + 16).raw())), std::string("OK"));
     EXPECT_EQ(client.transact(std::format("Z4,{:x},4", (base + 24).raw())), std::string("OK"));
     const auto watchpoints = monitor("info watchpoints");
-    EXPECT_TRUE(watchpoints.find(std::format("0x{:x}", (base + 8).raw())) !=
-                std::string::npos);
-    EXPECT_TRUE(watchpoints.find(std::format("0x{:x}", (base + 16).raw())) !=
-                std::string::npos);
-    EXPECT_TRUE(watchpoints.find(std::format("0x{:x}", (base + 24).raw())) !=
-                std::string::npos);
+    EXPECT_TRUE(watchpoints.find(std::format("0x{:x}", (base + 8).raw())) != std::string::npos);
+    EXPECT_TRUE(watchpoints.find(std::format("0x{:x}", (base + 16).raw())) != std::string::npos);
+    EXPECT_TRUE(watchpoints.find(std::format("0x{:x}", (base + 24).raw())) != std::string::npos);
 
     EXPECT_TRUE(monitor("help").find("info watchpoints") != std::string::npos);
     EXPECT_TRUE(monitor("info breakpoints").find("0x80000000") != std::string::npos);
@@ -645,14 +642,14 @@ static void test_shutdown_blocked_io() {
 }
 
 static void test_modeled_step_and_watchpoint() {
-    for (const auto engine :
-         {simrv::core::ExecutionEngine::InstructionFast, simrv::core::ExecutionEngine::CycleFast}) {
+    for (const auto mode : {simrv::core::ExecutionMode::InstructionAccurate,
+                            simrv::core::ExecutionMode::CycleAccurate}) {
         simrv::core::MachineConfig config;
         config.execution.num_harts = 2;
         config.debug.gdb_enabled = true;
         simrv::core::Machine machine(config);
         EXPECT_TRUE(machine.allocate_ram_for_testing(4096));
-        machine.runtime_profile.engine = engine;
+        machine.runtime_profile.mode = mode;
         auto& cpu = machine.primary_hart();
         cpu.reset();
         const auto base = machine.memory_geometry().dram_base;

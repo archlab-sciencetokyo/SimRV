@@ -1081,7 +1081,7 @@ void test_cycle_kernel_bit_for_bit_hazard_stall_counters() {
         auto& cpu = machine.primary_hart();
         cpu.machine_ = &machine;
         cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         cpu.pipeline_sim.config.pipeline_type = type;
         cpu.pipeline_sim.config.enable_forwarding = forwarding;
 
@@ -1192,7 +1192,7 @@ void test_zkt_fixed_instruction_latency() {
         auto& cpu = machine.primary_hart();
         cpu.machine_ = &machine;
         cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         cpu.pipeline_sim.config.pipeline_type = type;
 
         const simrv::xlen::VirtAddr pc{machine.memory_geometry().dram_base.raw()};
@@ -1262,7 +1262,7 @@ void test_zvkt_vector_latency() {
         auto& cpu = machine.primary_hart();
         cpu.machine_ = &machine;
         cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         cpu.pipeline_sim.config.pipeline_type = type;
         cpu.state().mstatus |= simrv::core::MstatusBit::Vs;
         cpu.state().vl = 1;
@@ -1322,7 +1322,7 @@ void test_cycle_kernel_fp_hazard_stall_counters() {
         cpu.machine_ = &machine;
         cpu.reset();
         cpu.state().mstatus |= (3ULL << 13);  // FS = Dirty
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         cpu.pipeline_sim.config.pipeline_type = type;
         cpu.pipeline_sim.config.enable_forwarding = forwarding;
 
@@ -1500,49 +1500,68 @@ void test_runtime_cache_geometry() {
 }
 
 void test_runtime_profile_policy() {
-    using simrv::core::ExecutionEngine;
+    using simrv::core::ExecutionMode;
     using simrv::core::InteractionMode;
     using simrv::core::RuntimeProfile;
 
-    TEST_CHECK(!simrv::core::is_cycle_engine(ExecutionEngine::InstructionFast));
-    TEST_CHECK(simrv::core::is_cycle_engine(ExecutionEngine::CycleFast));
-    TEST_CHECK(simrv::core::is_observable_engine(ExecutionEngine::CycleObservable));
-    TEST_CHECK(simrv::core::is_fast_engine(ExecutionEngine::InstructionFast));
+    TEST_CHECK(!simrv::core::is_cycle_mode(ExecutionMode::InstructionAccurate));
+    TEST_CHECK(simrv::core::is_cycle_mode(ExecutionMode::CycleAccurate));
+    TEST_CHECK(simrv::core::execution_mode_name(ExecutionMode::InstructionAccurate) ==
+               "instruction-accurate");
+    TEST_CHECK(simrv::core::execution_mode_name(ExecutionMode::CycleAccurate) == "cycle-accurate");
+
+    const auto ia = simrv::core::parse_execution_mode("instruction-accurate");
+    TEST_CHECK(ia.has_value() && ia->mode == ExecutionMode::InstructionAccurate && !ia->detailed);
+    const auto ia_alias = simrv::core::parse_execution_mode("ia");
+    TEST_CHECK(ia_alias.has_value() && ia_alias->mode == ExecutionMode::InstructionAccurate &&
+               !ia_alias->detailed);
+    const auto fast_alias = simrv::core::parse_execution_mode("fast");
+    TEST_CHECK(fast_alias.has_value() && fast_alias->mode == ExecutionMode::InstructionAccurate &&
+               !fast_alias->detailed);
+    const auto detailed_alias = simrv::core::parse_execution_mode("detailed");
+    TEST_CHECK(detailed_alias.has_value() &&
+               detailed_alias->mode == ExecutionMode::InstructionAccurate &&
+               detailed_alias->detailed);
+    const auto ca = simrv::core::parse_execution_mode("cycle-accurate");
+    TEST_CHECK(ca.has_value() && ca->mode == ExecutionMode::CycleAccurate && !ca->detailed);
+    const auto ca_alias = simrv::core::parse_execution_mode("CA");
+    TEST_CHECK(ca_alias.has_value() && ca_alias->mode == ExecutionMode::CycleAccurate &&
+               !ca_alias->detailed);
+    TEST_CHECK(!simrv::core::parse_execution_mode("unknown-mode").has_value());
 
     RuntimeProfile profile{};
-    TEST_CHECK(profile.engine == ExecutionEngine::InstructionFast);
+    TEST_CHECK(profile.mode == ExecutionMode::InstructionAccurate);
     TEST_CHECK(profile.allows_fast_batch());
-    TEST_CHECK(profile.execution_name() == "instruction-fast");
+    TEST_CHECK(profile.is_instruction_fast());
+    TEST_CHECK(profile.execution_name() == "instruction-accurate");
 
-    profile.engine = ExecutionEngine::CycleFast;
+    profile.detailed = true;
     TEST_CHECK(!profile.allows_fast_batch());
-    TEST_CHECK(profile.execution_name() == "cycle-fast");
+    TEST_CHECK(!profile.is_instruction_fast());
+    profile.detailed = false;
+
+    profile.mode = ExecutionMode::CycleAccurate;
+    TEST_CHECK(!profile.allows_fast_batch());
+    TEST_CHECK(profile.execution_name() == "cycle-accurate");
     TEST_CHECK(!profile.records_cycle_history());
 
     profile.gdb = true;
     TEST_CHECK(profile.records_cycle_history());
 
-    profile.engine = ExecutionEngine::CycleObservable;
+    profile.gdb = false;
+    profile.interaction = InteractionMode::Tui;
     TEST_CHECK(profile.records_cycle_history());
 
-    profile.engine = ExecutionEngine::InstructionObservable;
-    profile.interaction = InteractionMode::Tui;
+    profile.mode = ExecutionMode::InstructionAccurate;
     TEST_CHECK(profile.allows_fast_batch());
     TEST_CHECK(profile.fast_batch_quantum() == 2048);
-    profile.engine = ExecutionEngine::InstructionFast;
     profile.interaction = InteractionMode::Cli;
     TEST_CHECK(profile.fast_batch_quantum() == 65536);
     profile.tracing = true;
     TEST_CHECK(!profile.allows_fast_batch());
-
-    TEST_CHECK(simrv::core::select_execution_engine(false, InteractionMode::Cli) ==
-               ExecutionEngine::InstructionFast);
-    TEST_CHECK(simrv::core::select_execution_engine(false, InteractionMode::Tui) ==
-               ExecutionEngine::InstructionObservable);
-    TEST_CHECK(simrv::core::select_execution_engine(true, InteractionMode::Cli) ==
-               ExecutionEngine::CycleFast);
-    TEST_CHECK(simrv::core::select_execution_engine(true, InteractionMode::Tui) ==
-               ExecutionEngine::CycleObservable);
+    profile.tracing = false;
+    profile.lockstep = true;
+    TEST_CHECK(!profile.allows_fast_batch());
 }
 
 void test_pipeline_sim_wrapper() {
@@ -1650,7 +1669,7 @@ void test_two_stage_and_six_stage_execution() {
         auto& cpu = machine.primary_hart();
         cpu.machine_ = &machine;
         cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         cpu.pipeline_sim.config.pipeline_type = type;
         cpu.pipeline_sim.config.enable_forwarding = true;
 
@@ -1762,7 +1781,7 @@ void test_noncoherent_ca_icache_refill_and_hits() {
     machine.set_ram_for_testing(ram.data(), ram.size());
     machine.memory().initialize_mmu();
     machine.memory().configure_bus(simrv::memory::BusProtocol::Axi4LiteUnified);
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
 
     auto& cpu = machine.primary_hart();
     cpu.machine_ = &machine;
@@ -1793,7 +1812,7 @@ void test_commit_interrupt_flushes_younger_in_flight_stages() {
     std::vector<simrv::xlen::Byte> ram(ram_size, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
 
     auto& cpu = machine.primary_hart();
     cpu.machine_ = &machine;
@@ -1866,7 +1885,7 @@ void test_commit_interrupt_at_expected_next_pc_flushes_pipeline() {
     std::vector<simrv::xlen::Byte> ram(ram_size, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
 
     auto& cpu = machine.primary_hart();
     cpu.machine_ = &machine;

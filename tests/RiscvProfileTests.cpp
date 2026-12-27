@@ -230,7 +230,7 @@ void test_ziccrse_eventual_lr_sc_success() {
 void test_ziccif_atomic_instruction_fetch_under_smp_store() {
     simrv::core::Machine machine;
     machine.set_smp_parallel_for_testing(true);
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
     machine.memory().initialize_mmu();
@@ -1695,7 +1695,7 @@ void test_sha_hypervisor_virtual_load_store() {
         cpu.state().pc = simrv::xlen::VirtAddr{base + 0x8000};
         cpu.state().regs.write(simrv::xlen::RegId::T1, virtual_address);
         cpu.state().regs.write(simrv::xlen::RegId::T2, 0x2468ACE0U);
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
         cpu.run_cycle(machine);
         TEST_ASSERT(cpu.state().regs.read(simrv::xlen::RegId::T0) == store_payload);
         cpu.run_cycle(machine);
@@ -2819,7 +2819,7 @@ void test_track1a_zkr_svadu_sspm() {
         std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
 
         auto& cpu = machine.primary_hart();
         cpu.reset();
@@ -3063,7 +3063,7 @@ void test_sha_and_ssnpm_audit_regressions() {
         cpu.active_context().op_id = OperationId::HLV_W;  // Stale HLV op from an earlier fallback.
         TEST_ASSERT(cpu.data_pointer_masking_active());
 
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
         cpu.run_cycle(machine);
         TEST_ASSERT(cpu.state().regs.read(simrv::xlen::RegId::T0) == kSentinel);
 
@@ -3152,7 +3152,7 @@ void test_track1b_zacas_zabha() {
         Machine machine;
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
 
         auto& cpu = machine.primary_hart();
         cpu.state().priv = simrv::xlen::PrivilegeLevel::Machine;
@@ -3306,7 +3306,7 @@ void test_track1b_zacas_zabha() {
         Machine machine;
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = ExecutionMode::CycleAccurate;
         auto& cpu = machine.primary_hart();
         cpu.reset();
         cpu.state().priv = simrv::xlen::PrivilegeLevel::Machine;
@@ -3385,7 +3385,7 @@ void test_track1c_fp16_bf16() {
     Machine machine;
     machine.set_ram_for_testing(ram.data(), ram.size());
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
 
     auto& cpu = machine.primary_hart();
     cpu.state().priv = simrv::xlen::PrivilegeLevel::Machine;
@@ -4307,7 +4307,7 @@ void test_track2a_vector_crypto() {
     Machine machine;
     machine.set_ram_for_testing(ram.data(), ram.size());
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
 
     auto& cpu = machine.primary_hart();
     cpu.state().priv = simrv::xlen::PrivilegeLevel::Machine;
@@ -4472,7 +4472,7 @@ void test_track2c_zcmp_zcmt() {
     std::array<Byte, 65536> backing{};
     machine.set_ram_for_testing(backing.data(), backing.size());
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     auto& cpu = machine.primary_hart();
     cpu.state().priv = kPrivMachine;
     cpu.state().mtvec = kDramBase + 0x4000U;
@@ -4575,7 +4575,7 @@ void test_track3a_zfinx_zdinx_zhinx() {
     std::array<Byte, 65536> backing{};
     machine.set_ram_for_testing(backing.data(), backing.size());
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
 
     auto& cpu = machine.primary_hart();
     cpu.state().priv = kPrivMachine;
@@ -4752,7 +4752,7 @@ void test_track3b_priv_completeness() {
         std::array<Byte, 65536> ram{};
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
         CPU& cpu = machine.primary_hart();
         cpu.state().enabled_extensions.set(MultiLetterExtension::Smrnmi);
         cpu.state().priv = PrivilegeLevel::Machine;

@@ -753,9 +753,10 @@ auto TuiModal::apply_pending_reconfiguration() -> std::expected<void, std::strin
     if (const auto valid = pending_reconfiguration_->validate(); !valid)
         return std::unexpected(valid.error());
     if (pending_cycle_accurate_) {
-        const auto engine = simrv::core::select_execution_engine(*pending_cycle_accurate_,
-                                                                 simrv::core::InteractionMode::Tui);
-        machine_.switch_execution_engine_sync(engine);
+        const auto mode = *pending_cycle_accurate_
+                              ? simrv::core::ExecutionMode::CycleAccurate
+                              : simrv::core::ExecutionMode::InstructionAccurate;
+        machine_.switch_execution_mode_sync(mode);
     }
     return machine_.stage_reconfiguration(*pending_reconfiguration_);
 }

@@ -42,8 +42,7 @@ using simrv::pipeline::PipelineType;
 
 auto load_test_cfu_profile() -> simrv::pipeline::CpuModelConfig {
     simrv::pipeline::CpuModelConfig profile{};
-    TEST_CHECK(simrv::core::parse_cpu_config(
-        std::filesystem::path(TEST_CFU_CONFIG_PATH), profile));
+    TEST_CHECK(simrv::core::parse_cpu_config(std::filesystem::path(TEST_CFU_CONFIG_PATH), profile));
     return profile;
 }
 
@@ -55,8 +54,7 @@ void test_generic_cfu_profile() {
     TEST_CHECK(profile.supported_xlen == 32);
 
     simrv::pipeline::CpuModelConfig loaded{};
-    TEST_CHECK(simrv::core::parse_cpu_config(
-        std::filesystem::path(TEST_CFU_CONFIG_PATH), loaded));
+    TEST_CHECK(simrv::core::parse_cpu_config(std::filesystem::path(TEST_CFU_CONFIG_PATH), loaded));
     TEST_CHECK(profile.validate().has_value());
 
     // 5-stage in-order core
@@ -265,7 +263,7 @@ void test_cfu_pipeline_hazard_timing() {
         auto& cpu = machine.primary_hart();
         cpu.machine_ = &machine;
         cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         const auto profile = load_test_cfu_profile();
         cpu.pipeline_sim.config = profile.pipeline;
         cpu.cpu_model_config = profile;
@@ -318,7 +316,7 @@ void test_cfu_pipeline_hazard_timing() {
         auto& cpu = machine.primary_hart();
         cpu.machine_ = &machine;
         cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         const auto profile = load_test_cfu_profile();
         cpu.pipeline_sim.config = profile.pipeline;
         cpu.cpu_model_config = profile;
@@ -404,7 +402,7 @@ void test_bram_prewarm_and_cli() {
         auto& cpu = machine.primary_hart();
         cpu.machine_ = &machine;
         cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         const auto profile = load_test_cfu_profile();
         cpu.pipeline_sim.config = profile.pipeline;
         cpu.cpu_model_config = profile;

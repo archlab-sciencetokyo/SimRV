@@ -80,8 +80,8 @@ void check_cache_json(bool cycle_accurate, const std::filesystem::path& elf,
     options.benchmark_runs = 1;
     options.benchmark_warmups = 0;
     options.benchmark_json_out = output.string();
-    options.execution_mode = cycle_accurate ? simrv::util::RequestedExecutionMode::CycleAccurate
-                                            : simrv::util::RequestedExecutionMode::Fast;
+    options.execution_mode = cycle_accurate ? simrv::core::ExecutionMode::CycleAccurate
+                                            : simrv::core::ExecutionMode::InstructionAccurate;
     options.execution_mode_explicit = true;
     // Match the fixture's ISA and cap execution so both benchmark runs stay quick.
     options.isa_spec =
@@ -146,7 +146,7 @@ void check_process_comparison(const std::filesystem::path& elf,
     options.isa_spec = simrv::isa::parse_isa_spec(options.benchmark_isa_str).value();
     options.misa_xlen = SIMRV_XLEN;
     options.misa_override = true;
-    options.execution_mode = simrv::util::RequestedExecutionMode::CycleAccurate;
+    options.execution_mode = simrv::core::ExecutionMode::CycleAccurate;
 
     TEST_CHECK_EQ(simrv::util::run_benchmark(options), 0);
 

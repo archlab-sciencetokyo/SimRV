@@ -2481,7 +2481,7 @@ void test_instruction_explainer_is_side_effect_free() {
     expect(cpu.tlb.inst_r_lru == before_tlb_lru, "explainer preserves TLB replacement state");
 
     // Microarchitectural claims are shown only when cycle telemetry is available.
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleObservable;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     pane.set_paused(true);
     pane.set_page(simrv::tui::TuiRegPage::EXPLAIN);
     pane.set_visible_rows(80);
@@ -2574,7 +2574,7 @@ void test_inspector_panels_traits_and_scoreboard() {
     cpu.reset();
 
     // 1. Project authoritative pipeline slots into the sampled TUI scoreboard.
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     cpu.ca_pipeline.execute->valid = true;
     cpu.ca_pipeline.execute->writes_int = true;
     cpu.ca_pipeline.execute->wb_dest = static_cast<simrv::xlen::RegId>(1);
@@ -2608,7 +2608,7 @@ void test_inspector_panels_traits_and_scoreboard() {
                hazard_row_entry.contains("EX"),
            "hazard pane renders active in-flight reservation item");
 
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.publish_tui_execution_snapshot_for_testing();
     pane.refresh_execution_snapshot();
     pane.set_page(simrv::tui::TuiRegPage::GPR);
@@ -2620,7 +2620,7 @@ void test_inspector_panels_traits_and_scoreboard() {
     smp_machine.add_hart_for_testing(std::make_unique<simrv::core::CPU>());
     std::vector<simrv::xlen::Byte> smp_ram(1024 * 1024, simrv::xlen::Byte{0});
     smp_machine.set_ram_for_testing(smp_ram.data(), smp_ram.size());
-    smp_machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    smp_machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     auto& secondary = smp_machine.hart(1);
     secondary.ca_pipeline.writeback->valid = true;
     secondary.ca_pipeline.writeback->writes_fp = true;
@@ -3386,7 +3386,7 @@ void test_multi_column_workbench_tools_and_swapping() {
 
     // 2. Tui workbench slot swapping and movement
     simrv::core::Machine machine;
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleObservable;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     simrv::tui::Tui tui(machine);
     simrv::tui::TuiTestAccess::init_panes(tui, machine);
     simrv::tui::TuiTestAccess::set_cached_term_width(tui, 120);

@@ -29,8 +29,12 @@ Load and execute a bare-metal application (the default execution personality).
 Boot an operating-system image using the supplied firmware, disk, and device tree.
 .TP
 .B \-\-mode=\fImode\fR
-Select the execution engine: \fBfast\fR, \fBdetailed\fR, or
-\fBcycle-accurate\fR.  Cycle-accurate mode exposes pipeline and timing state.
+Select the execution mode: \fBinstruction-accurate\fR (aliases: \fBia\fR, \fBfast\fR,
+\fBdetailed\fR) or \fBcycle-accurate\fR (alias: \fBca\fR).  Cycle-accurate mode exposes
+pipeline and timing state.
+.TP
+.B \-\-detailed
+Disable instruction-accurate fast-batching so instructions execute one at a time.
 .TP
 .B \-R, \-\-realtime
 Throttle execution to host real time.  Use \fB\-\-no-realtime\fR to disable

@@ -32,7 +32,6 @@ enum class CliAction : uint8_t {
     ShowThirdPartyNotices,
     HostProfile,
 };
-enum class RequestedExecutionMode : uint8_t { Fast, Detailed, CycleAccurate };
 enum class ExplainQueryType : uint8_t { Auto, Instruction, Profile, Extension };
 
 struct RuntimeOptions {
@@ -103,7 +102,8 @@ struct RuntimeOptions {
     bool use_opensbi = false;
     bool no_sbi = false;
     bool act_test_hooks = false;
-    RequestedExecutionMode execution_mode = RequestedExecutionMode::Fast;
+    simrv::core::ExecutionMode execution_mode = simrv::core::ExecutionMode::InstructionAccurate;
+    bool detailed = false;
     bool execution_mode_explicit = false;
     bool high_contrast = false;
     std::string mission;

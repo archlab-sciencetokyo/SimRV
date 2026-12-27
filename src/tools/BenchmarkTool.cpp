@@ -34,8 +34,12 @@ void print_help(const char* prog) {
     std::println("\nBenchmark Execution Options:");
     std::println("  --runs <N>            Number of measured runs (default: 5)");
     std::println("  --warmup <N>          Number of warmup runs (default: 1)");
-    std::println("  --mode <MODE>         fast | detailed | cycle-accurate (default: fast)");
+    std::println(
+        "  --mode <MODE>         instruction-accurate (default; aliases: ia, fast, detailed) or "
+        "cycle-accurate (ca)");
+    std::println("  --ia                  Shorthand for --mode instruction-accurate");
     std::println("  --ca                  Shorthand for --mode cycle-accurate");
+    std::println("  --detailed            Disable instruction-accurate fast-batching");
     std::println("  --nanobench           High-precision in-process microbenchmarks (nanobench)");
     std::println(
         "  --spike [PATH]        Compare against Spike ISA simulator (auto-detects if omitted)");
@@ -144,9 +148,10 @@ auto run_compare_mode(const std::string& file1, const std::string& file2, bool a
             auto candidate_contract = candidate["contract"];
             const auto baseline_mode = baseline_contract.value("execution_mode", std::string{});
             const auto candidate_mode = candidate_contract.value("execution_mode", std::string{});
-            const bool fast_ca_pair =
-                (baseline_mode == "fast" && candidate_mode == "cycle-accurate") ||
-                (baseline_mode == "cycle-accurate" && candidate_mode == "fast");
+            const auto baseline_parsed = simrv::core::parse_execution_mode(baseline_mode);
+            const auto candidate_parsed = simrv::core::parse_execution_mode(candidate_mode);
+            const bool fast_ca_pair = baseline_parsed.has_value() && candidate_parsed.has_value() &&
+                                      baseline_parsed->mode != candidate_parsed->mode;
             const bool standalone = !baseline.contains("spike") && !candidate.contains("spike") &&
                                     baseline_contract.value("timing_scope", std::string{}) ==
                                         "machine initialization and guest execution" &&
@@ -278,7 +283,8 @@ int main(int argc, char** argv) {
     uint64_t step_limit = 0;
     std::string isa_override;
     unsigned int vlen = 0;
-    simrv::util::RequestedExecutionMode mode = simrv::util::RequestedExecutionMode::Fast;
+    simrv::core::ExecutionMode mode = simrv::core::ExecutionMode::InstructionAccurate;
+    bool detailed = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -306,20 +312,24 @@ int main(int argc, char** argv) {
                 return 2;
             }
             cpu_affinity = cpu;
+        } else if (arg == "--ia") {
+            mode = simrv::core::ExecutionMode::InstructionAccurate;
         } else if (arg == "--ca" || arg == "--cycle-accurate") {
-            mode = simrv::util::RequestedExecutionMode::CycleAccurate;
+            mode = simrv::core::ExecutionMode::CycleAccurate;
+        } else if (arg == "--detailed") {
+            detailed = true;
         } else if (arg == "--mode" && i + 1 < argc) {
             const std::string mode_str = argv[++i];
-            if (mode_str == "detailed") {
-                mode = simrv::util::RequestedExecutionMode::Detailed;
-            } else if (mode_str == "cycle-accurate") {
-                mode = simrv::util::RequestedExecutionMode::CycleAccurate;
-            } else if (mode_str == "fast") {
-                mode = simrv::util::RequestedExecutionMode::Fast;
-            } else {
-                std::println(std::cerr, "Invalid benchmark mode: {}", mode_str);
+            const auto parsed = simrv::core::parse_execution_mode(mode_str);
+            if (!parsed) {
+                std::println(std::cerr,
+                             "Invalid benchmark mode: {} (supported: instruction-accurate, "
+                             "cycle-accurate; aliases: ia, ca, fast, detailed)",
+                             mode_str);
                 return 2;
             }
+            mode = parsed->mode;
+            if (parsed->detailed) detailed = true;
         } else if (arg == "--nanobench") {
             enable_nanobench = true;
         } else if (arg == "--spike") {
@@ -414,6 +424,7 @@ int main(int argc, char** argv) {
         opts.benchmark_spike_bin = enable_spike ? spike_bin : "";
         opts.benchmark_nanobench = enable_nanobench;
         opts.execution_mode = mode;
+        opts.detailed = detailed;
         opts.explicit_cli_mode = true;
         opts.tuimode = false;
         if (step_limit > 0) {
