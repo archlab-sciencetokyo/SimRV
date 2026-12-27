@@ -14,6 +14,39 @@ modeled.
     CPU presets describe timing and platform configuration. They do not add new instruction
     semantics or MMIO register behavior; those require a simulator implementation.
 
+## Quick Start: Create and Use an Extension
+
+Pick the extension type that matches what you want to add:
+
+| Goal | Extension Type | Scaffold Command | Run Flag / Config |
+| :--- | :--- | :--- | :--- |
+| Tune pipeline/cache/branch timing or compose built-in devices | CPU/SoC `.cfg` model | `simrv-tools scaffold cpu balanced my-core.cfg` | `--config my-core.cfg` |
+| Add a memory-mapped peripheral on the SoC bus | MMIO Device plugin | `simrv-tools scaffold device my_dev ./my_dev` | `--plugin <name\|path>` or `[plugins]` |
+| Add custom `custom-0` instructions to the execute stage | CFU plugin | `simrv-tools scaffold cfu my_cfu ./my_cfu` | `--cfu-plugin <name\|path>` or `[cfu] plugin` |
+| Compare SimRV against an external RTL simulator/reference | RTL Parity plugin | `simrv-tools scaffold parity my_ref ./my_ref` | `simrv-parity --plugin <name\|path>` |
+
+Every compiled extension follows the same 4-step workflow:
+
+1. **Scaffold** a starter project (device, CFU, or parity):
+   ```bash
+   simrv-tools scaffold device my_dev ./my_dev
+   ```
+2. **Build** with CMake (requires `simrv-devel` installed, or pass `-DSIMRV_DIR=<path-to-simrv>`):
+   ```bash
+   cmake -S ./my_dev -B ./my_dev/build
+   cmake --build ./my_dev/build
+   ```
+3. **Verify discovery** with `simrv-tools` and `simrv doctor`:
+   ```bash
+   SIMRV_EXTENSION_PATH=./my_dev/build simrv-tools extensions list
+   simrv doctor
+   ```
+4. **Run** using the generated `.cfg` (paths resolve relative to the `.cfg` directory from any CWD) or direct CLI flags:
+   ```bash
+   simrv --cli --config ./my_dev/my_dev.cfg -m guest.elf
+   simrv --cli --plugin ./my_dev/build/libsimrv-my_dev-plugin.so -m guest.elf
+   ```
+
 ## Create a custom CPU model
 
 Copy a model close to the target, or scaffold a starter file:
@@ -365,30 +398,54 @@ Runnable reference plugins are available in the repository:
 - `examples/plugins/timer/`: An interrupt-generating, cycle-ticking hardware timer.
 - `examples/plugins/dma_accel/`: A bus-mastering hardware accelerator performing DMA copy, byte inversion, and CRC-32 checksum calculations.
 
+### Extension Search Paths
+
+All three dynamic extension loaders (**MMIO device**, **CFU**, and **RTL parity**) share one
+deterministic, cross-platform resolver (`extension_search_dirs()`). Directories are searched in
+this exact priority order (deduplicated):
+
+| Priority | Source | Directories |
+| :--- | :--- | :--- |
+| 1 | Explicit path | Relative to the `.cfg` directory first (when loaded from `--config`), then as given |
+| 2 | Environment override | `$SIMRV_EXTENSION_PATH`, then legacy `$SIMRV_PLUGIN_PATH` (colon-separated) |
+| 3 | Config-relative | `<config_dir>/extensions`, `<config_dir>/plugins`, `<config_dir>` |
+| 4 | Executable-relative | `<exe_dir>/extensions`, `<exe_dir>/plugins`, `<exe_dir>`, `<prefix>/lib{,64}/simrv/extensions`, `<prefix>/lib{,64}/simrv/plugins` |
+| 5 | User data directory | `$XDG_DATA_HOME/simrv/extensions` (or `~/.local/share/simrv/extensions`), then `.../plugins` |
+| 6 | Current working directory | `./extensions`, `./plugins`, `.` |
+| 7 | System directories | `/usr/local/lib/simrv/extensions`, `/usr/lib/simrv/extensions`, `/usr/local/lib/simrv/plugins`, `/usr/lib/simrv/plugins` |
+
+For bare names (e.g. `mydev`), SimRV probes `<name>`, `<name>.so`/`.dylib`, `lib<name>.so`/`.dylib`,
+and `libsimrv-<name>.so`/`.dylib`. Run `simrv-tools extensions list` or `simrv doctor` to inspect
+the exact resolved directories on your machine.
+
 ### Loading and Auto-Discovery
 
-SimRV provides multiple seamless ways to load plugins:
+SimRV provides multiple ways to load extensions:
 
 1. **Short CLI Flag with Logical Name**:
    ```bash
    simrv --plugin mydevice=image.bin ...
    ```
-   SimRV automatically searches `./plugins/`, `.`, `<bindir>/plugins/`, `<bindir>/`,
-   `<bindir>/../plugins/`, `<bindir>/../lib/simrv/plugins/`, `<bindir>/../lib64/simrv/plugins/`,
-   `build/rv64-release/plugins/`, `build/rv32-release/plugins/`, `$SIMRV_PLUGIN_PATH`
-   (colon-separated), `/usr/local/lib/simrv/plugins/`, and `/usr/lib/simrv/plugins/`, matching
-   `libsimrv-<name>.so`, `lib<name>.so`, or direct file paths. CFU plugins (`--cfu-plugin` and
-   `[cfu] plugin = "..."`) use the exact same search path resolver.
+   CFU plugins (`--cfu-plugin` and `[cfu] plugin = "..."`) and RTL parity plugins
+   (`simrv-parity --plugin`) use the exact same search-path table above.
 
 2. **Devicetree Compatible Auto-Discovery**:
-   When guest device trees declare custom `/soc` nodes (such as `compatible = "vendor,my-device"`), SimRV automatically searches the plugin directories for a plugin matching the compatible string and attaches it without manual flags.
+   When guest device trees declare custom `/soc` nodes (such as `compatible = "vendor,my-device"`), SimRV searches the extension directories for a matching plugin and attaches it without manual flags.
 
 3. **Platform Configuration (`.cfg`) Declaration**:
-   Declare plugins directly in model configurations:
+   Declare extensions directly in model configurations; relative paths resolve from the `.cfg`
+   file's directory regardless of your current working directory:
    ```ini
    [plugins]
-   mydevice = "image.bin"
+   mydevice = "./build/libsimrv-mydevice-plugin.so"
    ```
+
+### Troubleshooting Extensions
+
+- **CMake cannot find headers:** Install the `simrv-devel` package, or pass `-DSIMRV_DIR=<path-to-simrv>` when configuring.
+- **Extension not found:** The error message prints every directory and candidate filename searched. Check `SIMRV_EXTENSION_PATH` and run `simrv-tools extensions list`.
+- **Missing entry-point symbol:** Confirm the plugin exports `simrv_device_plugin_init` (device), `simrv_cfu_init` (CFU), or `simrv_rtl_plugin_init` (parity) with C linkage (`extern "C"` if compiled as C++).
+- **Config works in one directory but not another:** Prefer relative paths inside `.cfg` files (resolved relative to the `.cfg`), or set `SIMRV_EXTENSION_PATH`.
 
 ---
 
@@ -467,11 +524,11 @@ target_link_libraries(my-plugin PRIVATE SimRV::simrv-devel)
 - **Target choice**: Link pure C/C++ device and CFU plugins against `SimRV::devel`
   (`SimRV::simrv-devel`) so the static simulator runtime is not duplicated inside each `.so`. Link
   RTL parity target plugins against `SimRV::runtime` and `SimRV::devel`.
-- **Running out-of-tree plugin bundles**: When a `.cfg` file references plugins by short name
-  (such as `device = "my-device"` or `plugin = "my-cfu"`), set `SIMRV_PLUGIN_PATH` to the
-  directory containing the built `.so` files:
+- **Running out-of-tree plugin bundles**: When a `.cfg` file references extensions by short name
+  (such as `device = "my-device"` or `plugin = "my-cfu"`), set `SIMRV_EXTENSION_PATH` (or legacy
+  `SIMRV_PLUGIN_PATH`) to the directory containing the built `.so` files:
   ```bash
-  SIMRV_PLUGIN_PATH=./build-plugins/plugins simrv --config ./my-platform.cfg -m firmware.elf
+  SIMRV_EXTENSION_PATH=./build-plugins/extensions simrv --config ./my-platform.cfg -m firmware.elf
   ```
 - **Cleanup**: Delete the out-of-tree build directory (`rm -rf ./build-plugins`) and, if you
   installed plugins or SimRV headers into a local prefix, remove the installed files recorded by

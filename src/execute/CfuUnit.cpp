@@ -11,6 +11,7 @@
 
 #include "simrv/core/Logger.hpp"
 #include "simrv/device/ExternalDevicePlugin.hpp"
+#include "simrv/util/ExtensionPaths.hpp"
 
 namespace simrv::execute {
 
@@ -46,7 +47,7 @@ auto CfuUnit::operator=(CfuUnit&& other) noexcept -> CfuUnit& {
     return *this;
 }
 
-auto CfuUnit::load_plugin(std::string_view path) -> bool {
+auto CfuUnit::load_plugin(std::string_view path, const std::filesystem::path& config_dir) -> bool {
     if (plugin_handle_ != nullptr) {
         dlclose(plugin_handle_);
         plugin_handle_ = nullptr;
@@ -56,10 +57,13 @@ auto CfuUnit::load_plugin(std::string_view path) -> bool {
         plugin_path_.clear();
     }
 
-    std::string path_str(path);
-    if (auto resolved = simrv::device::resolve_device_plugin_path(path)) {
-        path_str = *resolved;
+    const auto search =
+        simrv::util::resolve_extension_path(path, simrv::util::ExtensionKind::Cfu, config_dir);
+    if (!search.resolved_path) {
+        simrv::log::error("{}", simrv::util::format_extension_not_found(path, search));
+        return false;
     }
+    std::string path_str = *search.resolved_path;
     void* handle = dlopen(path_str.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (handle == nullptr) {
         simrv::log::error("Failed to load CFU plugin '{}': {}", path, dlerror());

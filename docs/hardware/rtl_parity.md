@@ -5,9 +5,12 @@ reference target with SimRV. Target-specific build and execution logic is suppli
 shared-library plugin. The simulator does not include a hardware-project adapter by default.
 
 The runner also supports a user-editable CPU/SoC model file with `--config` and writes its work and
-trace artifacts to caller-selected directories:
+trace artifacts to caller-selected directories. Parity plugins are resolved via the same
+[extension search paths](extending-platforms.md#extension-search-paths) (`SIMRV_EXTENSION_PATH`,
+`extensions/`, etc.) as device and CFU plugins:
 
 ```sh
+simrv-tools scaffold parity my_reference ./my_reference
 simrv-rtl-parity --plugin ./libmy-reference.so --list-targets
 simrv-rtl-parity --plugin ./libmy-reference.so my-reference \
   --config ./my-platform.cfg --work-dir ./parity-work --trace-dir ./parity-traces
