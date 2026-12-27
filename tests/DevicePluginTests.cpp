@@ -39,6 +39,7 @@
 #include "simrv/memory/MemorySubsystem.hpp"
 #include "simrv/memory/MmioRouter.hpp"
 #include "simrv/util/ElfTypes.hpp"
+#include "simrv/util/ExtensionPaths.hpp"
 #include "simrv/util/Scaffolding.hpp"
 
 static_assert(std::is_standard_layout_v<SimRvSerialHostServices>);
@@ -83,7 +84,8 @@ void test_serial_plugin_replaces_builtin() {
         void handle_char_write(char ch) override { output.push_back(ch); }
     };
     simrv::core::MachineConfig cfg{};
-    TEST_CHECK(simrv::device::resolve_device_plugin_path("vendor-test-serial-plugin").has_value());
+    TEST_CHECK(simrv::device::resolve_device_plugin_path("test-serial-plugin").has_value());
+    TEST_CHECK(!simrv::device::resolve_device_plugin_path("vendor-test-serial-plugin").has_value());
     cfg.tui.enabled = true;
     auto uart = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Uart);
     uart.compatible = "test,serial";
@@ -615,6 +617,114 @@ void test_scaffolding_and_formalized_configs() {
         TEST_CHECK(cpu_model.cfu.opcode == "custom-0");
         TEST_CHECK(cpu_model.cfu.plugin.find("my_cfu") != std::string::npos);
         TEST_CHECK(cpu_model.cfu.default_latency == 1);
+    }
+
+    auto read_all = [](const fs::path& p) -> std::string {
+        std::ifstream ifs(p);
+        return {std::istreambuf_iterator<char>(ifs), {}};
+    };
+
+    // 3. Hyphenated CFU name sanitizes C identifiers, uses --cfu-plugin, and fails loudly
+    //    when headers are missing.
+    simrv::test::ScopedTempDir tmp_hyphen_cfu{"simrv_test_scaffold_hyphen_cfu"};
+    TEST_CHECK(simrv::util::scaffold_cfu_plugin("my-cfu", tmp_hyphen_cfu.string()));
+    TEST_CHECK(fs::exists(tmp_hyphen_cfu / "my_cfu_plugin.c"));
+    const std::string cfu_src = read_all(tmp_hyphen_cfu / "my_cfu_plugin.c");
+    TEST_CHECK(cfu_src.find("my_cfu_execute") != std::string::npos);
+    TEST_CHECK(cfu_src.find("my-cfu_execute") == std::string::npos);
+    const std::string cfu_readme = read_all(tmp_hyphen_cfu / "README.md");
+    TEST_CHECK(cfu_readme.find("--cfu-plugin") != std::string::npos);
+    const std::string cfu_cmake = read_all(tmp_hyphen_cfu / "CMakeLists.txt");
+    TEST_CHECK(cfu_cmake.find("FATAL_ERROR") != std::string::npos);
+
+    // 4. Scaffold RTL parity target plugin
+    simrv::test::ScopedTempDir tmp_parity_dir{"simrv_test_scaffold_parity"};
+    TEST_CHECK(simrv::util::scaffold_parity_plugin("my-ref", tmp_parity_dir.string()));
+    TEST_CHECK(fs::exists(tmp_parity_dir / "my_ref_parity_plugin.c"));
+    TEST_CHECK(fs::exists(tmp_parity_dir / "CMakeLists.txt"));
+    TEST_CHECK(fs::exists(tmp_parity_dir / "README.md"));
+    const std::string parity_src = read_all(tmp_parity_dir / "my_ref_parity_plugin.c");
+    TEST_CHECK(parity_src.find("SIMRV_RTL_PLUGIN_ABI_VERSION") != std::string::npos);
+    TEST_CHECK(parity_src.find("simrv_rtl_plugin_init") != std::string::npos);
+
+    // 5. Unknown CPU preset must fail loudly instead of silently falling back to balanced.
+    TEST_CHECK(!simrv::util::scaffold_cpu_model("no-such-preset", "-"));
+}
+
+void test_extension_path_resolution_and_dedup() {
+    namespace fs = std::filesystem;
+    struct ScopedEnv {
+        const char* name;
+        bool had_value = false;
+        std::string old_value;
+        ScopedEnv(const char* n, const std::string& val) : name(n) {
+            if (const char* prev = std::getenv(n)) {
+                had_value = true;
+                old_value = prev;
+            }
+            ::setenv(n, val.c_str(), 1);
+        }
+        ~ScopedEnv() {
+            if (had_value) {
+                ::setenv(name, old_value.c_str(), 1);
+            } else {
+                ::unsetenv(name);
+            }
+        }
+    };
+
+    auto touch = [](const fs::path& p) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p) << "stub";
+    };
+
+    simrv::test::ScopedTempDir root{"simrv_test_ext_paths"};
+    const fs::path ext_dir = root / "ext_env";
+    const fs::path plugin_dir = root / "plugin_env";
+    const fs::path cfg_dir = root / "cfg_root";
+    const fs::path ext_file = ext_dir / "libsimrv-sample.so";
+    const fs::path plugin_file = plugin_dir / "libsimrv-sample.so";
+    const fs::path cfg_file = cfg_dir / "extensions" / "libsimrv-cfgonly.so";
+    touch(ext_file);
+    touch(plugin_file);
+    touch(cfg_file);
+
+    // SIMRV_EXTENSION_PATH wins over SIMRV_PLUGIN_PATH.
+    {
+        ScopedEnv env_ext("SIMRV_EXTENSION_PATH", ext_dir.string());
+        ScopedEnv env_plug("SIMRV_PLUGIN_PATH", plugin_dir.string());
+        const auto res =
+            simrv::util::resolve_extension_path("sample", simrv::util::ExtensionKind::Device);
+        TEST_CHECK(res.resolved_path.has_value());
+        TEST_CHECK(*res.resolved_path == fs::canonical(ext_file).string());
+    }
+
+    // Config-relative directory resolves even when not in CWD.
+    {
+        const auto res = simrv::util::resolve_extension_path(
+            "cfgonly", simrv::util::ExtensionKind::Device, cfg_dir);
+        TEST_CHECK(res.resolved_path.has_value());
+        TEST_CHECK(*res.resolved_path == fs::canonical(cfg_file).string());
+    }
+
+    // Not-found diagnostic lists tried names and searched directories.
+    {
+        const auto res = simrv::util::resolve_extension_path(
+            "definitely_missing_ext_xyz", simrv::util::ExtensionKind::Any, cfg_dir);
+        TEST_CHECK(!res.resolved_path.has_value());
+        const std::string msg =
+            simrv::util::format_extension_not_found("definitely_missing_ext_xyz", res);
+        TEST_CHECK(msg.find("definitely_missing_ext_xyz") != std::string::npos);
+        TEST_CHECK(msg.find("Tried names:") != std::string::npos);
+        TEST_CHECK(msg.find("Searched directories:") != std::string::npos);
+        TEST_CHECK(msg.find(cfg_dir.string()) != std::string::npos);
+    }
+
+    // Loading the same canonical plugin twice warns and succeeds without double-registering.
+    {
+        simrv::device::PlatformDeviceRegistry registry;
+        TEST_CHECK(simrv::device::load_external_device_plugin(TEST_SERIAL_PLUGIN_PATH, registry));
+        TEST_CHECK(simrv::device::load_external_device_plugin(TEST_SERIAL_PLUGIN_PATH, registry));
     }
 }
 
@@ -1277,6 +1387,7 @@ int main() {
     test_v2_cycle_ticking();
     test_v1_compatibility();
     test_scaffolding_and_formalized_configs();
+    test_extension_path_resolution_and_dedup();
     test_external_mmio_bounds_and_dma_overflow();
     test_external_mmio_put_partial_mask();
     test_ring_buffer_ethernet_subword_and_net_bounds();

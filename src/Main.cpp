@@ -39,6 +39,7 @@
 #include "simrv/explain/InstructionExplainer.hpp"
 #include "simrv/tui/Tui.hpp"
 #include "simrv/util/CliParser.hpp"
+#include "simrv/util/ExtensionPaths.hpp"
 #include "simrv/util/FormatUtil.hpp"
 #include "simrv/util/HostCache.hpp"
 #include "simrv/util/SoCManifest.hpp"
@@ -424,6 +425,16 @@ auto print_doctor() -> int {
 
     std::println("  guest build dir  : {}", build_status);
     std::println("  guest image dir  : {}", images_status);
+    const char* ext_env = std::getenv("SIMRV_EXTENSION_PATH");
+    const char* plugin_env = std::getenv("SIMRV_PLUGIN_PATH");
+    std::println("  extension env    : SIMRV_EXTENSION_PATH={}  SIMRV_PLUGIN_PATH={}",
+                 ext_env != nullptr && *ext_env != '\0' ? ext_env : "(unset)",
+                 plugin_env != nullptr && *plugin_env != '\0' ? plugin_env : "(unset)");
+    std::println("  extension paths  :");
+    for (const auto& dir : simrv::util::extension_search_dirs()) {
+        const bool exists = std::filesystem::is_directory(dir, ec);
+        std::println("    - {}{}", dir.string(), exists ? "" : " (missing)");
+    }
     return 0;
 }
 

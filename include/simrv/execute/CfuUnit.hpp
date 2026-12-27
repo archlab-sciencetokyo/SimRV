@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -33,8 +34,8 @@ class CfuUnit {
     CfuUnit(CfuUnit&& other) noexcept;
     auto operator=(CfuUnit&& other) noexcept -> CfuUnit&;
 
-    /// Load an external shared library (.so) CFU plugin.
-    auto load_plugin(std::string_view path) -> bool;
+    /// Load an external shared library (.so / .dylib) CFU plugin.
+    auto load_plugin(std::string_view path, const std::filesystem::path& config_dir = {}) -> bool;
 
     /// Reset internal state of the CFU and any loaded plugin.
     void reset();
