@@ -25,7 +25,7 @@ jobs:
   guest-architecture-check:
     name: Guest architecture (${{ matrix.arch }})
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     container:
       image: fedora:44
     strategy:
@@ -257,8 +257,26 @@ jobs:
             exit 1
           fi
           test "$act_status" -eq 0
-          jq -r '"ACT4 RVA23 qualification passed: \(.passed)/\(.total) ELFs; 0 failures and 0 timeouts."' \
+          jq -r '"ACT4 RVA23 qualification passed (instruction-fast): \(.passed)/\(.total) ELFs; 0 failures and 0 timeouts."' \
             "$report" | tee -a "$GITHUB_STEP_SUMMARY"
+          ca_report="$ACT_WORKDIR/rva23s64/simrv-ca-report.json"
+          set +e
+          build/rv64-release/simrv-act4-tests \
+            --simrv build/rv64-release/simrv \
+            --elf-dir "$ACT_WORKDIR/rva23s64/elfs" \
+            --mode cycle-accurate --timeout 120 \
+            --report "$ca_report" --jobs "$(nproc)" --vlen 128 --max-failures 1000
+          act_ca_status=$?
+          set -e
+          if ! jq -e '.total > 0 and .passed == .total and .failed == 0 and .timeouts == 0' \
+            "$ca_report" >/dev/null; then
+            echo "ACT4 RVA23 cycle-accurate qualification failed; failed tests:" >&2
+            jq -r '.tests[] | select(.status != "PASS") | "  - " + .name' "$ca_report" >&2
+            exit 1
+          fi
+          test "$act_ca_status" -eq 0
+          jq -r '"ACT4 RVA23 qualification passed (cycle-accurate): \(.passed)/\(.total) ELFs; 0 failures and 0 timeouts."' \
+            "$ca_report" | tee -a "$GITHUB_STEP_SUMMARY"
           "$GITHUB_WORKSPACE/scripts/check-act4-upstream.sh" "$RISCV_ARCH_TEST_REVISION"
 
       - name: Validate source release metadata
