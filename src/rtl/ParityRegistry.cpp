@@ -18,6 +18,7 @@
 
 #include "simrv/core/Logger.hpp"
 #include "simrv/rtl/ParityTarget.hpp"
+#include "simrv/util/ExtensionPaths.hpp"
 
 namespace simrv::rtl {
 
@@ -367,9 +368,17 @@ void ParityRegistry::register_target(std::unique_ptr<ParityTarget> target) {
 }
 
 auto ParityRegistry::load_plugin(const std::filesystem::path& plugin_path) -> bool {
-    void* handle = ::dlopen(plugin_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    const auto search = simrv::util::resolve_extension_path(plugin_path.string(),
+                                                            simrv::util::ExtensionKind::Parity);
+    if (!search.resolved_path) {
+        simrv::log::error("ParityRegistry: {}",
+                          simrv::util::format_extension_not_found(plugin_path.string(), search));
+        return false;
+    }
+    const std::filesystem::path resolved_path(*search.resolved_path);
+    void* handle = ::dlopen(resolved_path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!handle) {
-        simrv::log::error("ParityRegistry: dlopen failed for {}: {}", plugin_path.string(),
+        simrv::log::error("ParityRegistry: dlopen failed for {}: {}", resolved_path.string(),
                           ::dlerror());
         return false;
     }

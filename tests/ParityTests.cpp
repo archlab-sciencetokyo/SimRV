@@ -1,5 +1,7 @@
 #include <array>
 #include <cstdlib>
+#include <filesystem>
+#include <string>
 #include <string_view>
 #include <type_traits>
 
@@ -39,8 +41,15 @@ int main() {
     if (!target->prepare(context)) std::abort();
     SimRvParityResult result{};
     if (!target->run_benchmark(context, "smoke", "smoke.elf", result)) std::abort();
-    if (result.rtl_cycles != 17 || result.simrv_cycles != 19 ||
-        result.rtl_instructions != 3 || result.simrv_instructions != 3)
+    if (result.rtl_cycles != 17 || result.simrv_cycles != 19 || result.rtl_instructions != 3 ||
+        result.simrv_instructions != 3)
         std::abort();
     target->cleanup(context);
+
+    // Verify bare filename resolution via SIMRV_EXTENSION_PATH.
+    const std::filesystem::path plugin_path(TEST_PARITY_PLUGIN_PATH);
+    ::setenv("SIMRV_EXTENSION_PATH", plugin_path.parent_path().c_str(), 1);
+    const bool loaded_by_name = registry.load_plugin(plugin_path.filename());
+    ::unsetenv("SIMRV_EXTENSION_PATH");
+    if (!loaded_by_name) std::abort();
 }

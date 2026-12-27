@@ -43,7 +43,8 @@ The current decoder intentionally reserves the complete `custom-0` opcode for th
 
 ### Compiling and Loading a Dynamic CFU Plugin
 
-CFU plugins interface with SimRV via a lightweight C ABI defined in `simrv/execute/CfuUnit.hpp`.
+CFU plugins interface with SimRV via a lightweight versioned C ABI defined in
+`simrv/execute/ExternalCfu.h` (scaffold one with `simrv-tools scaffold cfu my_cfu ./my_cfu/`).
 To build a custom accelerator shared library:
 
 ```c
@@ -94,14 +95,21 @@ Run SimRV with the compiled accelerator plugin:
 simrv --cfu-plugin=./libcfu_custom.so --cpu-preset=balanced target_program.elf
 ```
 
-### Dual Extension Architecture: CFU vs. External Device Plugins
+### Unified Extension Architecture: Device, CFU, and Parity Plugins
 
-SimRV follows a unified plugin philosophy across both execution pipeline and SoC bus domains:
+SimRV follows a unified extension philosophy across the execution pipeline, SoC bus, and RTL
+parity runner:
 
 | Extension Type | CLI Flag | Target Subsystem | C ABI Entry Point | C Descriptor Struct | Primary Use Case |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **CFU Plugin** | `--cfu-plugin=<lib.so>` | Execute Stage (`custom-0`) | `simrv_cfu_init` | `SimRvCfuPlugin` | Tightly-coupled instruction accelerators (SIMD, Galois field, crypto, TPU ALU) |
 | **Device Plugin** | `--plugin <name>[=args]` | TileLink Interconnect / Memory | `simrv_device_plugin_init` | `SimRvExternalDevice` | Loosely-coupled peripherals (MMC, Ethernet, reset controller, FPGA MMIO) |
+| **CFU Plugin** | `--cfu-plugin=<lib.so>` | Execute Stage (`custom-0`) | `simrv_cfu_init` | `SimRvCfuPlugin` | Tightly-coupled instruction accelerators (SIMD, Galois field, crypto, TPU ALU) |
+| **Parity Plugin** | `simrv-parity --plugin <name>` | RTL Parity Runner | `simrv_rtl_plugin_init` | `SimRvRtlTarget` | Reference RTL / trace comparison adapters |
 
-Both plugin interfaces use stable, versioned C ABIs loaded at runtime without modifying or rebuilding the core simulator. For complete documentation on authoring, CMake `simrv-devel` requirements, `$SIMRV_PLUGIN_PATH` discovery, cleanup, and auto-discovering memory-mapped external device plugins, see [Extending Platforms: Dynamic External Device Plugins](extending-platforms.md#dynamic-external-device-plugins-c-abi).
+All three extension types use stable, versioned C ABIs loaded at runtime without modifying or
+rebuilding the core simulator, and share the exact same search-path resolver
+(`SIMRV_EXTENSION_PATH`, config-relative `extensions/`, executable/user/system dirs, and legacy
+`SIMRV_PLUGIN_PATH` / `plugins/` fallbacks). See
+[Extending Platforms: Quick Start & Extension Search Paths](extending-platforms.md#quick-start-create-and-use-an-extension)
+for scaffolding, CMake `simrv-devel` setup, and verification commands.
 

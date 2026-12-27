@@ -4,6 +4,7 @@ simrv_add_component(simrv-foundation
   XlenHelpers.cpp
   ../util/FdtGenerator.cpp
   ../util/FdtPatcher.cpp
+  ../util/ExtensionPaths.cpp
   ../util/SoCManifest.cpp
   ../util/Timestamp.cpp
 )

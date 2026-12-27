@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "simrv/core/BuildInfo.hpp"
+#include "simrv/core/RuntimeProfile.hpp"
 #include "simrv/util/Json.hpp"
 
 namespace {
@@ -42,8 +43,11 @@ void print_help(const char* prog) {
     std::println("  --timeout <SEC>       Timeout per test in seconds (default: 30)");
     std::println("  --max-failures <N>    Maximum failure details printed (default: 30)");
     std::println("  --filter <PATTERN>    Only run ELFs matching substring pattern");
-    std::println("  --mode <MODE>         instruction-fast (default) or cycle-accurate");
-    std::println("  --compare-detailed-on-failure  Rerun failures in instruction-detailed mode");
+    std::println(
+        "  --mode <MODE>         instruction-accurate (default; aliases: ia, fast) or "
+        "cycle-accurate (ca)");
+    std::println(
+        "  --compare-detailed-on-failure  Rerun failures in unbatched instruction-accurate mode");
     std::println("  --version            Show SimRV version and exit");
     std::println("  -h, --help            Show this help message and exit");
 }
@@ -98,7 +102,8 @@ void print_failure_output(std::string_view heading, std::string_view output) {
 }
 
 auto run_single_test(const std::filesystem::path& simrv_bin, const std::filesystem::path& elf_path,
-                     unsigned int vlen, double timeout_sec, std::string_view mode) -> TestResult {
+                     unsigned int vlen, double timeout_sec, simrv::core::ExecutionMode mode,
+                     bool detailed = false) -> TestResult {
     TestResult res;
     res.name = elf_path.filename().string();
     res.path = elf_path.string();
@@ -129,10 +134,10 @@ auto run_single_test(const std::filesystem::path& simrv_bin, const std::filesyst
         std::string elf_str = elf_path.string();
         std::string simrv_str = simrv_bin.string();
 
-        std::vector<std::string> args{simrv_str};
-        if (mode != "instruction-fast") {
-            args.emplace_back("--mode");
-            args.emplace_back(mode);
+        std::vector<std::string> args{simrv_str, "--mode",
+                                      std::string(simrv::core::execution_mode_name(mode))};
+        if (detailed) {
+            args.emplace_back("--detailed");
         }
         args.insert(args.end(), {"--cli", "--baremetal", "--no-sbi", "--act-test-hooks", "--vlen",
                                  vlen_str, "-m", elf_str});
@@ -233,7 +238,7 @@ int main(int argc, char** argv) {
     std::string simrv_path;
     std::string report_path;
     std::string filter_pattern;
-    std::string mode = "instruction-fast";
+    simrv::core::ExecutionMode mode = simrv::core::ExecutionMode::InstructionAccurate;
     unsigned int jobs = std::clamp(std::thread::hardware_concurrency(), 1u, 16u);
     unsigned int vlen = 128;
     double timeout_sec = 30.0;
@@ -266,11 +271,16 @@ int main(int argc, char** argv) {
             } else if (arg == "--filter" && i + 1 < argc) {
                 filter_pattern = argv[++i];
             } else if (arg == "--mode" && i + 1 < argc) {
-                mode = argv[++i];
-                if (mode != "instruction-fast" && mode != "cycle-accurate") {
-                    std::println(std::cerr, "Invalid ACT execution mode: {}", mode);
+                const std::string_view mode_arg = argv[++i];
+                const auto parsed = simrv::core::parse_execution_mode(mode_arg);
+                if (!parsed) {
+                    std::println(std::cerr,
+                                 "Invalid ACT execution mode: {} (supported: instruction-accurate, "
+                                 "cycle-accurate; aliases: ia, ca, fast)",
+                                 mode_arg);
                     return 2;
                 }
+                mode = parsed->mode;
             } else if (arg == "--compare-detailed-on-failure") {
                 compare_detailed_on_failure = true;
             } else if (!arg.starts_with("-") && elf_dir.empty()) {
@@ -327,7 +337,7 @@ int main(int argc, char** argv) {
     std::println("  Total Tests      : {}", elfs.size());
     std::println("  Parallel Workers : {}", jobs);
     std::println("  VLEN             : {} bits", vlen);
-    std::println("  Execution mode   : {}", mode);
+    std::println("  Execution mode   : {}", simrv::core::execution_mode_name(mode));
     std::println("  Per-test Timeout : {:.1f}s", timeout_sec);
 
     std::vector<TestResult> results(elfs.size());
@@ -344,8 +354,9 @@ int main(int argc, char** argv) {
             const auto& elf = elfs[idx];
             auto res = run_single_test(resolved_simrv, elf, vlen, timeout_sec, mode);
             if (compare_detailed_on_failure && !res.passed) {
-                const auto detailed =
-                    run_single_test(resolved_simrv, elf, vlen, timeout_sec, "detailed");
+                const auto detailed = run_single_test(
+                    resolved_simrv, elf, vlen, timeout_sec,
+                    simrv::core::ExecutionMode::InstructionAccurate, /*detailed=*/true);
                 res.detailed_rerun = true;
                 res.detailed_passed = detailed.passed;
                 res.detailed_timed_out = detailed.timed_out;
@@ -433,7 +444,7 @@ int main(int argc, char** argv) {
                             {"simrv_version", simrv::buildinfo::kVersion},
                             {"git_branch", simrv::buildinfo::kGitBranch},
                             {"git_sha", simrv::buildinfo::kGitSha},
-                            {"mode", mode},
+                            {"mode", simrv::core::execution_mode_name(mode)},
                             {"total", elfs.size()},
                             {"passed", pass_count.load()},
                             {"failed", fail_count.load()},

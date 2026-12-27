@@ -112,16 +112,8 @@ auto calculate_cache_metrics(const BenchmarkCacheStats& stats) -> CacheMetrics {
     };
 }
 
-auto execution_mode_str(RequestedExecutionMode mode) -> std::string {
-    switch (mode) {
-        case RequestedExecutionMode::Fast:
-            return "fast";
-        case RequestedExecutionMode::Detailed:
-            return "detailed";
-        case RequestedExecutionMode::CycleAccurate:
-            return "cycle-accurate";
-    }
-    return "fast";
+auto execution_mode_str(simrv::core::ExecutionMode mode) -> std::string {
+    return std::string(simrv::core::execution_mode_name(mode));
 }
 
 auto isa_has_vector(std::string_view isa) -> bool {
@@ -580,8 +572,8 @@ struct ProcessBenchmarkSamples {
 
 auto run_simrv_process_benchmark(const std::string& simrv_bin, const std::string& elf_path,
                                  uint32_t runs, uint32_t warmups, uint64_t& instruction_limit,
-                                 const std::string& isa, RequestedExecutionMode mode, uint32_t vlen,
-                                 std::optional<uint32_t> cpu_affinity)
+                                 const std::string& isa, simrv::core::ExecutionMode mode,
+                                 uint32_t vlen, std::optional<uint32_t> cpu_affinity)
     -> std::optional<ProcessBenchmarkSamples> {
     if (simrv_bin.empty() || !fs::is_regular_file(simrv_bin)) {
         simrv::log::error("SimRV executable not found at '{}'", simrv_bin);
@@ -652,7 +644,7 @@ auto run_simrv_process_benchmark(const std::string& simrv_bin, const std::string
         samples.wall_times.push_back(output.duration);
         samples.retired_instructions.push_back(retired);
         samples.cycles.push_back(parse_summary_counter(output.output, "Elapsed Cycles"));
-        if (run == 0 && mode == RequestedExecutionMode::CycleAccurate) {
+        if (run == 0 && mode == simrv::core::ExecutionMode::CycleAccurate) {
             if (const auto counts = parse_cache_summary(output.output, "L1 Instruction Cache")) {
                 samples.icache_stats.hits = counts->first;
                 samples.icache_stats.misses = counts->second;

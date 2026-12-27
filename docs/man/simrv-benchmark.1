@@ -37,9 +37,10 @@ with fewer than two measured runs.
 .B \-\-runs \fIN\fR, \-\-warmup \fIN\fR
 Set measured and warmup run counts.
 .TP
-.B \-\-mode \fIMODE\fR, \-\-ca
-Select \fBfast\fR, \fBdetailed\fR, or \fBcycle-accurate\fR execution. \fB--ca\fR
-selects cycle-accurate mode.
+.B \-\-mode \fIMODE\fR, \-\-ia, \-\-ca, \-\-detailed
+Select \fBinstruction-accurate\fR (default; aliases: \fBia\fR, \fBfast\fR, \fBdetailed\fR)
+or \fBcycle-accurate\fR (alias: \fBca\fR) execution. \fB--ia\fR and \fB--ca\fR are
+shorthands for the two modes; \fB--detailed\fR disables instruction-accurate fast-batching.
 .TP
 .B \-\-nanobench
 Run in-process microbenchmarks.

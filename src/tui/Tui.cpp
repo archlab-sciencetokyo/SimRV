@@ -2853,9 +2853,9 @@ void Tui::toggle_run_state() {
 
 void Tui::toggle_execution_mode() {
     const bool was_cycle = machine_.runtime_profile.is_cycle_mode();
-    const auto target_engine = was_cycle ? simrv::core::ExecutionEngine::InstructionObservable
-                                         : simrv::core::ExecutionEngine::CycleObservable;
-    machine_.switch_execution_engine(target_engine);
+    const auto target_mode = was_cycle ? simrv::core::ExecutionMode::InstructionAccurate
+                                       : simrv::core::ExecutionMode::CycleAccurate;
+    machine_.switch_execution_mode(target_mode);
     set_status_override(was_cycle ? "Mode: Instruction-Accurate (IA)"
                                   : "Mode: Cycle-Accurate (CA)");
     render(true);

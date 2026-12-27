@@ -124,7 +124,7 @@ SimRV requires a modern C++23 compiler (**Clang 22+** or **GCC 16+**), **CMake 3
 
     ---
 
-    Configure CPU presets, add MMIO devices, or map custom hardware ranges.
+    Configure CPU presets, scaffold device/CFU/parity extensions, or map custom hardware ranges.
 
 - :material-chart-timeline-variant:{ .lg .middle } **[Validate a model](hardware/rtl_parity.md)**
 

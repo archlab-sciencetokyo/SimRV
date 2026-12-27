@@ -21,6 +21,7 @@
 #include "simrv/device/InputDevice.hpp"
 #include "simrv/device/Uart.hpp"
 #include "simrv/memory/MemorySubsystem.hpp"
+#include "simrv/util/ExtensionPaths.hpp"
 
 namespace simrv::device {
 
@@ -480,82 +481,16 @@ void ExternalMmioDevice::write64(simrv::memory::MmioOffset offset, simrv::memory
     write_region(offset, 8, val);
 }
 
-auto resolve_device_plugin_path(std::string_view name_or_path) -> std::optional<std::string> {
-    if (name_or_path.empty()) return std::nullopt;
-
-    namespace fs = std::filesystem;
-    std::error_code ec;
-
-    if (fs::exists(name_or_path, ec) && !fs::is_directory(name_or_path, ec)) {
-        return fs::canonical(name_or_path, ec).string();
-    }
-
-    std::vector<std::string> candidates;
-    const std::string base(name_or_path);
-    candidates.push_back(base);
-    const std::vector<std::string> exts = {".so", ".dylib"};
-    for (const auto& ext : exts) {
-        if (!base.ends_with(ext)) {
-            candidates.push_back(base + ext);
-            candidates.push_back("lib" + base + ext);
-            candidates.push_back("libsimrv-" + base + ext);
-            if (const auto separator = base.find('-'); separator != std::string::npos) {
-                const auto suffix = base.substr(separator + 1);
-                candidates.push_back("libsimrv-" + suffix + ext);
-                candidates.push_back("lib" + suffix + ext);
-            }
-        }
-    }
-    std::vector<fs::path> dirs;
-    const fs::path cwd = fs::current_path(ec);
-    dirs.push_back(cwd / "plugins");
-    dirs.push_back(cwd);
-
-    if (fs::exists("/proc/self/exe", ec)) {
-        const auto exe_path = fs::read_symlink("/proc/self/exe", ec);
-        const auto exe_dir = exe_path.parent_path();
-        dirs.push_back(exe_dir / "plugins");
-        dirs.push_back(exe_dir);
-        dirs.push_back(exe_dir.parent_path() / "plugins");
-        dirs.push_back(exe_dir.parent_path() / "lib" / "simrv" / "plugins");
-        dirs.push_back(exe_dir.parent_path() / "lib64" / "simrv" / "plugins");
-    }
-
-    dirs.push_back(cwd / "build/rv64-release/plugins");
-    dirs.push_back(cwd / "build/rv64-release");
-    dirs.push_back(cwd / "build/rv32-release/plugins");
-    dirs.push_back(cwd / "build/rv32-release");
-
-    if (const char* env_path = std::getenv("SIMRV_PLUGIN_PATH");
-        env_path != nullptr && *env_path != '\0') {
-        std::string_view sv(env_path);
-        size_t start = 0;
-        while (start < sv.size()) {
-            size_t end = sv.find(':', start);
-            if (end == std::string_view::npos) end = sv.size();
-            dirs.emplace_back(std::string(sv.substr(start, end - start)));
-            start = end + 1;
-        }
-    }
-
-    dirs.emplace_back("/usr/local/lib/simrv/plugins");
-    dirs.emplace_back("/usr/lib/simrv/plugins");
-
-    for (const auto& dir : dirs) {
-        if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
-        for (const auto& candidate : candidates) {
-            const auto target = dir / candidate;
-            if (fs::exists(target, ec) && !fs::is_directory(target, ec)) {
-                return fs::canonical(target, ec).string();
-            }
-        }
-    }
-
-    return std::nullopt;
+auto resolve_device_plugin_path(std::string_view name_or_path,
+                                const std::filesystem::path& config_dir)
+    -> std::optional<std::string> {
+    return simrv::util::resolve_extension_path(name_or_path, simrv::util::ExtensionKind::Device,
+                                               config_dir)
+        .resolved_path;
 }
 
-auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceRegistry& registry)
-    -> bool {
+auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceRegistry& registry,
+                                 const std::filesystem::path& config_dir) -> bool {
     std::string raw_target;
     std::string args;
     if (const auto eq = path_and_args.find('='); eq != std::string_view::npos) {
@@ -565,12 +500,21 @@ auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceR
         raw_target = std::string(path_and_args);
     }
 
-    const auto resolved = resolve_device_plugin_path(raw_target);
-    const std::string path = resolved ? *resolved : raw_target;
+    const auto search = simrv::util::resolve_extension_path(
+        raw_target, simrv::util::ExtensionKind::Device, config_dir);
+    if (!search.resolved_path) {
+        simrv::log::error("{}", simrv::util::format_extension_not_found(raw_target, search));
+        return false;
+    }
+    const std::string path = *search.resolved_path;
+    if (registry.has_loaded_plugin_path(path)) {
+        simrv::log::warn("Skipping duplicate external device plugin '{}'", path);
+        return true;
+    }
 
     void* raw_handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (raw_handle == nullptr) {
-        simrv::log::error("Failed to load external device plugin '{}': {}", raw_target, dlerror());
+        simrv::log::error("Failed to load external device plugin '{}': {}", path, dlerror());
         return false;
     }
     std::shared_ptr<void> handle(raw_handle, [](void* h) noexcept {
@@ -696,6 +640,7 @@ auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceR
         simrv::log::error("Duplicate or invalid device plugin compatible '{}'", compatible);
         return false;
     }
+    registry.record_loaded_plugin_path(path);
     return true;
 }
 
