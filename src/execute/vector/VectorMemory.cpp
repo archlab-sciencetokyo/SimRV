@@ -209,7 +209,8 @@ void execute_vl_whole(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv
             }
             const simrv::xlen::Word lo =
                 simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, isa::Funct3::Lw);
-            if (cpu.active_context().pending_exception.has_value()) {
+            if (cpu.ca_state.waiting_for_interconnect ||
+                cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
                 return;
             }
@@ -223,7 +224,8 @@ void execute_vl_whole(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv
                                                            : isa::Funct3::Ld;
             val = simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, width);
         }
-        if (cpu.active_context().pending_exception.has_value()) {
+        if (cpu.ca_state.waiting_for_interconnect ||
+            cpu.active_context().pending_exception.has_value()) {
             cpu.state().vstart = i;
             return;
         }
@@ -437,7 +439,8 @@ void execute_vlm(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xle
     for (auto i = static_cast<uint32_t>(cpu.state().vstart); i < evl; ++i) {
         const auto value = simrv::memory::MemoryAccess::loadInt(
             mem, cpu, simrv::xlen::VirtAddr{base_addr + i}, isa::Funct3::Lbu);
-        if (cpu.active_context().pending_exception.has_value()) {
+        if (cpu.ca_state.waiting_for_interconnect ||
+            cpu.active_context().pending_exception.has_value()) {
             cpu.state().vstart = i;
             return;
         }
@@ -467,7 +470,8 @@ void execute_vsm(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xle
         const auto value = vector::get_group_element<uint8_t>(cpu.state().regs, vs3, i);
         simrv::memory::MemoryAccess::storeInt(mem, cpu, simrv::xlen::VirtAddr{base_addr + i}, value,
                                               isa::Funct3::Sb);
-        if (cpu.active_context().pending_exception.has_value()) {
+        if (cpu.ca_state.waiting_for_interconnect ||
+            cpu.active_context().pending_exception.has_value()) {
             cpu.state().vstart = i;
             return;
         }
@@ -723,7 +727,8 @@ void execute_vsse(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xl
                     simrv::memory::MemoryAccess::storeInt(
                         mem, cpu, addr, static_cast<simrv::xlen::Word>(val & 0xFFFFFFFFULL),
                         isa::Funct3::Sw);
-                    if (cpu.active_context().pending_exception.has_value()) {
+                    if (cpu.ca_state.waiting_for_interconnect ||
+                        cpu.active_context().pending_exception.has_value()) {
                         cpu.state().vstart = i;
                         return;
                     }
@@ -736,7 +741,8 @@ void execute_vsse(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xl
                 simrv::memory::MemoryAccess::storeInt(mem, cpu, addr,
                                                       static_cast<simrv::xlen::Word>(val), mem_f3);
             }
-            if (cpu.active_context().pending_exception.has_value()) {
+            if (cpu.ca_state.waiting_for_interconnect ||
+                cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
                 return;
             }
@@ -847,7 +853,8 @@ void execute_vsuxei(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::
                     simrv::memory::MemoryAccess::storeInt(
                         mem, cpu, addr, static_cast<simrv::xlen::Word>(val & 0xFFFFFFFFULL),
                         isa::Funct3::Sw);
-                    if (cpu.active_context().pending_exception.has_value()) {
+                    if (cpu.ca_state.waiting_for_interconnect ||
+                        cpu.active_context().pending_exception.has_value()) {
                         cpu.state().vstart = i;
                         return;
                     }
@@ -860,7 +867,8 @@ void execute_vsuxei(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::
                 simrv::memory::MemoryAccess::storeInt(mem, cpu, addr,
                                                       static_cast<simrv::xlen::Word>(val), mem_f3);
             }
-            if (cpu.active_context().pending_exception.has_value()) {
+            if (cpu.ca_state.waiting_for_interconnect ||
+                cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
                 return;
             }
