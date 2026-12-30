@@ -30,11 +30,11 @@ apk add --no-cache build-base boost-dev ccache cmake file gettext-static glib-de
     linux-headers meson ninja pcre2-static pkgconf python3 tar wget zlib-static
 
 if [ ! -f /usr/local/lib/libslirp.a ] || [ ! -f /usr/local/lib/pkgconfig/slirp.pc ]; then
-    wget -q https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.9/libslirp-v4.9.9.tar.bz2 \
-        -O /tmp/libslirp-v4.9.9.tar.bz2
-    echo '687025a9920bbb2ac22359b7fba0a29f445d2707d40e3177b1c4609f5cadf2e3  /tmp/libslirp-v4.9.9.tar.bz2' \
+    wget -q https://gitlab.freedesktop.org/slirp/libslirp/-/archive/v4.9.9/libslirp-v4.9.9.tar.gz \
+        -O /tmp/libslirp-v4.9.9.tar.gz
+    echo '687025a9920bbb2ac22359b7fba0a29f445d2707d40e3177b1c4609f5cadf2e3  /tmp/libslirp-v4.9.9.tar.gz' \
         | sha256sum -c -
-    tar -xjf /tmp/libslirp-v4.9.9.tar.bz2 -C /tmp
+    tar -xzf /tmp/libslirp-v4.9.9.tar.gz -C /tmp
     meson setup /tmp/libslirp-build /tmp/libslirp-v4.9.9 \
         --prefix=/usr/local --buildtype=release --default-library=static -Dstatic=true
     ninja -C /tmp/libslirp-build install
