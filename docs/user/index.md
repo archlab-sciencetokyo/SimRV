@@ -1,4 +1,4 @@
-# SimRV 3.0 User Guide
+# SimRV User Guide
 
 SimRV is an explainable, dual-width (RV32 / RV64) RISC-V architectural simulator with an interactive terminal workbench (TUI), cycle-accurate microarchitectural modeling, reference parity checks, and full-system SMP Linux emulation.
 
@@ -45,8 +45,8 @@ For the portable archive and native RPM or DEB packages, start with the dedicate
 
 - Modern C++23 compiler: **Clang 22+** or **GCC 16+**
 - Build tools: **CMake 3.31+**, **Ninja**
-- C++ Libraries: **Boost 1.83+** (headers only)
-- Zero external runtime or test dependencies (Python is not required)
+- Libraries and discovery: **Boost 1.83+** headers, **libslirp** development files, and **pkg-config**
+- Python is not required to build the simulator
 
 ### Building from Source
 
@@ -81,8 +81,12 @@ separate `build/rv32-release/simrv` target is primarily retained for strict-widt
 
 ### Installing System-Wide
 
+Follow the [source installation instructions](install.md#build-from-source) to install into the
+dedicated `/usr/local/simrv` prefix. The example below shows the layout when explicitly choosing
+`/usr/local` as a shared prefix; see the [cleanup guidance](install.md#uninstall-and-clean-up)
+before installing there.
+
 ```bash
-# Install SimRV binary, tools, models, schemas, and documentation
 sudo cmake --install build/rv64-release --prefix /usr/local
 ```
 

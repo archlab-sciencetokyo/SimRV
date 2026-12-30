@@ -49,13 +49,7 @@ To build a custom accelerator shared library:
 
 ```c
 // my_cfu.c
-#include <stdint.h>
-
-struct SimRvCfuPlugin {
-    uint32_t (*execute)(uint32_t funct7, uint32_t funct3, uint32_t src1, uint32_t src2,
-                        uint32_t* latency_cycles);
-    void (*reset)(void);
-};
+#include "simrv/execute/ExternalCfu.h"
 
 static uint32_t my_execute(uint32_t funct7, uint32_t funct3, uint32_t src1, uint32_t src2,
                            uint32_t* latency_cycles) {
@@ -70,6 +64,7 @@ static uint32_t my_execute(uint32_t funct7, uint32_t funct3, uint32_t src1, uint
 static void my_reset(void) {}
 
 static const struct SimRvCfuPlugin kPlugin = {
+    .api_version = SIMRV_CFU_PLUGIN_API_VERSION,
     .execute = my_execute,
     .reset = my_reset,
 };
@@ -79,14 +74,16 @@ const struct SimRvCfuPlugin* simrv_cfu_init(void) {
 }
 ```
 
-Compile the plugin into a position-independent shared object (`.so`):
+This example uses the 32-bit callback; RV64 values are truncated to 32 bits. Add `execute64` for
+full-width operands and results. Set `SIMRV_PREFIX` to the development installation prefix (`/usr` for native packages), then
+compile the plugin into a position-independent shared object (`.so`):
 
 ```bash
 # Using GCC
-gcc -O3 -shared -fPIC -o libcfu_custom.so my_cfu.c
+gcc -O3 -shared -fPIC -I"$SIMRV_PREFIX/include" -o libcfu_custom.so my_cfu.c
 
 # Using Clang
-clang -O3 -shared -fPIC -o libcfu_custom.so my_cfu.c
+clang -O3 -shared -fPIC -I"$SIMRV_PREFIX/include" -o libcfu_custom.so my_cfu.c
 ```
 
 Run SimRV with the compiled accelerator plugin:

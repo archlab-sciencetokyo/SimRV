@@ -16,6 +16,14 @@ modeled.
 
 ## Quick Start: Create and Use an Extension
 
+Install `simrv-tools` to use the scaffold commands. On Linux, compiled plugins also need the
+`simrv-devel` package or a source checkout with public headers. The portable Linux archive includes
+tools and headers, but its statically linked musl executables cannot load shared plugins. Use a
+native package or source build to run plugins. The macOS archive includes `simrv-tools` but not
+development headers; use a source checkout or source installation for plugin development. CPU
+model files do not need headers.
+See [Install SimRV](../user/install.md) for package choices and removal.
+
 Pick the extension type that matches what you want to add:
 
 | Goal | Extension Type | Scaffold Command | Run Flag / Config |
@@ -33,9 +41,10 @@ Every compiled extension follows the same 4-step workflow:
    ```
 2. **Build** with CMake (requires `simrv-devel` installed, or pass `-DSIMRV_DIR=<path-to-simrv>`):
    ```bash
-   cmake -S ./my_dev -B ./my_dev/build
+   cmake -S ./my_dev -B ./my_dev/build -DCMAKE_PREFIX_PATH="$HOME/.local/opt/simrv"
    cmake --build ./my_dev/build
    ```
+   Replace the prefix with your SimRV installation prefix; omit it for a system package.
 3. **Verify discovery** with `simrv-tools` and `simrv doctor`:
    ```bash
    SIMRV_EXTENSION_PATH=./my_dev/build simrv-tools extensions list
@@ -71,8 +80,9 @@ To seed a device project from a board DTB, select one of its importable MMIO nod
 simrv-tools scaffold device --from-dtb board.dtb ./my_device_plugin/
 ```
 
-The compatible string, MMIO base/size, and simple IRQ are copied into the plugin and
-editable platform configuration. DTBs do not define register behavior, so implement
+The compatible string and MMIO base/size are copied into the plugin and editable platform
+configuration. Custom MMIO configurations require `irq = 0`, so the DTB interrupt is not copied.
+DTBs do not define register behavior, so implement
 the generated read/write handlers for the device.
 
 Edit the `[cpu]`, `[pipeline]`, cache, branch predictor, interconnect, and optional accelerator
@@ -311,7 +321,10 @@ struct DeviceState {
 };
 
 static int my_init(void** out_ctx, const char* args) {
+    (void)args;
+    if (!out_ctx) return -1;
     struct DeviceState* st = malloc(sizeof(struct DeviceState));
+    if (!st) return -1;
     st->services = NULL;
     st->register_val = 0;
     *out_ctx = st;
@@ -324,6 +337,7 @@ static void my_reset(void* ctx) {
 }
 
 static int my_read(void* ctx, uint64_t offset, uint32_t size, uint64_t* out_val) {
+    (void)size;
     struct DeviceState* st = (struct DeviceState*)ctx;
     if (offset == 0) {
         *out_val = st->register_val;
@@ -334,6 +348,7 @@ static int my_read(void* ctx, uint64_t offset, uint32_t size, uint64_t* out_val)
 }
 
 static int my_write(void* ctx, uint64_t offset, uint32_t size, uint64_t val) {
+    (void)size;
     struct DeviceState* st = (struct DeviceState*)ctx;
     if (offset == 0) {
         st->register_val = (uint32_t)val;
@@ -375,14 +390,15 @@ const SimRvExternalDevice* simrv_device_plugin_init(void) {
 
 ### Compiling Plugins
 
-Compile the plugin into a position-independent shared object (`.so`):
+Set `SIMRV_PREFIX` to the development installation prefix (`/usr` for native packages), then
+compile the plugin into a position-independent shared object (`.so`):
 
 ```bash
 # GCC
-gcc -O3 -shared -fPIC -Iinclude -o libsimrv-mydevice.so my_device.c
+gcc -O3 -shared -fPIC -I"$SIMRV_PREFIX/include" -o libsimrv-mydevice.so my_device.c
 
 # Clang
-clang -O3 -shared -fPIC -Iinclude -o libsimrv-mydevice.so my_device.c
+clang -O3 -shared -fPIC -I"$SIMRV_PREFIX/include" -o libsimrv-mydevice.so my_device.c
 ```
 
 ### Advanced Device Capabilities (ABI v2)
@@ -390,8 +406,8 @@ clang -O3 -shared -fPIC -Iinclude -o libsimrv-mydevice.so my_device.c
 API version 2 (`SIMRV_EXTERNAL_DEVICE_API_VERSION = 2`) adds high-performance platform services and cycle ticking:
 
 - **Direct Memory Access (DMA)**: Plugins can act as bus masters using `services->dma_read` and `services->dma_write` to read or write physical RAM safely without CPU intervention.
-- **Cycle-Accurate Ticking**: Plugins providing `.advance_cycles = my_advance_cycles` are invoked each simulation cycle with the elapsed cycle delta, enabling hardware timers, PWMs, and coprocessors.
-- **Simulation Timebase Query**: `services->get_cycle_count(services->host_ctx)` retrieves the current total retired machine cycles.
+- **Cycle-Accurate Ticking**: Plugins providing `.advance_cycles = my_advance_cycles` receive the number of cycles advanced on the simulation thread, enabling hardware timers, PWMs, and coprocessors.
+- **Simulation Timebase Query**: `services->get_cycle_count(services->host_ctx)` retrieves the current system bus cycle count.
 - **Structured Logging**: `services->log_msg(services->host_ctx, SIMRV_LOG_INFO, "message")` integrates directly with SimRV's unified logging subsystem (`simrv::log`).
 
 Runnable reference plugins are available in the repository:
@@ -437,7 +453,7 @@ SimRV provides multiple ways to load extensions:
    file's directory regardless of your current working directory:
    ```ini
    [plugins]
-   mydevice = "./build/libsimrv-mydevice-plugin.so"
+   device = "./build/libsimrv-mydevice-plugin.so"
    ```
 
 ### Troubleshooting Extensions
@@ -467,16 +483,19 @@ CFU behavior is dynamically extensible via shared library plugins loaded with `-
 For simulators modeling 64-bit wide operations or variable cycle penalties, plugins export `simrv_cfu_init()` returning `SimRvCfuPlugin` declared in the pure C header [`include/simrv/execute/ExternalCfu.h`](https://github.com/archlab-sciencetokyo/SimRV/blob/dev/include/simrv/execute/ExternalCfu.h):
 
 ```c
+#include <stddef.h>
 #include "simrv/execute/ExternalCfu.h"
 
 static uint64_t my_exec64(uint32_t funct7, uint32_t funct3,
                           uint64_t src1, uint64_t src2,
                           uint32_t* latency_cycles) {
+    (void)funct7;
     if (latency_cycles) *latency_cycles = (funct3 == 1) ? 3 : 1;
     return src1 + src2;
 }
 
 static uint32_t my_query_latency(uint32_t funct7, uint32_t funct3) {
+    (void)funct7;
     return (funct3 == 1) ? 3 : 1;
 }
 
@@ -496,8 +515,8 @@ const struct SimRvCfuPlugin* simrv_cfu_init(void) {
 
 - **`execute64`**: Evaluates custom instructions with native 64-bit integer registers and returns operation latency.
 - **`query_latency`**: Inspects instruction latency statically during pipeline hazard analysis without side effects.
-- If `query_latency` is absent, SimRV calls the available execute callback with zero operands to
-  obtain latency, as it does for v1 plugins. Provide `query_latency` when execution has side effects.
+- If `query_latency` is absent, SimRV uses the last observed execution latency, initialized from
+  the default latency. It does not call an execute callback while querying latency.
 - **`name`**: Identifies the CFU in simulation logs and performance reports.
 
 A complete reference SIMD CFU plugin is provided in `examples/plugins/cfu/`.
@@ -531,8 +550,9 @@ target_link_libraries(my-plugin PRIVATE SimRV::simrv-devel)
   SIMRV_EXTENSION_PATH=./build-plugins/extensions simrv --config ./my-platform.cfg -m firmware.elf
   ```
 - **Cleanup**: Delete the out-of-tree build directory (`rm -rf ./build-plugins`) and, if you
-  installed plugins or SimRV headers into a local prefix, remove the installed files recorded by
-  CMake (`xargs -r rm -f < ./build-plugins/install_manifest.txt`).
+  installed files into a local prefix, inspect CMake's `install_manifest.txt` before removing any
+  confirmed plugin files. See [uninstall and clean up](../user/install.md#uninstall-and-clean-up)
+  for shared-prefix precautions.
 
 ---
 

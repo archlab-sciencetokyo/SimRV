@@ -90,7 +90,7 @@ SimRV development follows strict branch hygiene defined in `.agents/rules/branch
 ### Release Qualification Branches
 
 - **Naming**: Strictly follow `release/<semver>` (e.g., `release/2.0.2`).
-- **Release Metadata Bumps**: `SIMRV_VERSION` in `CMakeLists.txt` is the authoritative software version. After changing it, reconfigure and run `cmake --build <build-dir> --target update-release-metadata` to regenerate the checked-in `CITATION.cff` and `release/release-manifest.json`. Update the historical entries in `CHANGELOG.md` and `TODO.md` on the release branch, then commit with message:
+- **Release Metadata Bumps**: `SIMRV_VERSION` in `CMakeLists.txt` is the authoritative software version. After changing it, update the checked-in `CITATION.cff`, `.zenodo.json`, and `release/release-manifest.json`, including the release date and workflow artifact names. Review their `.in` templates as well; they are reference files, and the build does not regenerate metadata from them. Confirm attribution before changing citation authors. Update the historical entries in `CHANGELOG.md` and `TODO.md` on the release branch, then commit with message:
   `chore(release): bump version to <version> and update release metadata`
 - **Delivery Vehicle**: Use the PR targeting `dev` as the delivery tracking vehicle. **Do not create Git tags or publish GitHub releases** until all CI matrix jobs are green and merged.
 
@@ -133,7 +133,8 @@ ctest --test-dir build/rv64-release --output-on-failure -L gate
 ctest --test-dir build/rv32-release --output-on-failure -L gate
 
 # Release metadata conformance
-python3 scripts/release_check.py --binary build/rv64-release/SimRV
+cmake --build build/rv64-release --target simrv-release-check
+build/rv64-release/simrv-release-check --binary build/rv64-release/simrv
 ```
 
 Pull-request CI validates release builds across Linux and macOS host architectures. Linux package

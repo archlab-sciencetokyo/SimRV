@@ -7,7 +7,7 @@ a source-level validation target and are not distributed separately.
 
 | Host | Architectures | Release artifacts |
 | --- | --- | --- |
-| Linux | `x86_64`, `aarch64` | RPM and DEB bundles, plus runtime-only static musl archives for both architectures. |
+| Linux | `x86_64`, `aarch64` | RPM and DEB bundles, plus static musl archives with tools and development files for both architectures. |
 | macOS | `arm64` | Archives with the simulator and companion binaries. They require Homebrew's Boost and libslirp libraries. |
 | Windows | Use Linux builds in WSL2 | SimRV relies on POSIX terminal I/O, file descriptors, polling, and process APIs; it has no native Windows build. |
 
@@ -22,26 +22,24 @@ as prereleases.
 
 ## Install the macOS release archive
 
-Choose the archive matching the host architecture: `arm64` for Apple silicon or `x86_64` for
-Intel. Install its runtime libraries, extract it under your home directory, and add its `bin`
-directory to `PATH`:
+The release workflow provides an `arm64` archive for Apple silicon. Install its runtime libraries,
+extract it under a dedicated directory, and add its `bin` directory to `PATH`:
 
 ```bash
 brew install boost libslirp
-MACOS_ARCH=arm64 # use x86_64 on Intel Macs
 SIMRV_PREFIX="$HOME/.local/opt/simrv"
 mkdir -p "$SIMRV_PREFIX"
-tar -xzf "SimRV-macos-${MACOS_ARCH}-vVERSION.tar.gz" -C "$SIMRV_PREFIX"
+tar -xzf "SimRV-macos-arm64-vVERSION.tar.gz" -C "$SIMRV_PREFIX"
 export PATH="$SIMRV_PREFIX/bin:$PATH"
 simrv --version
 ```
 
 The binaries are not signed or notarized, so macOS may ask you to approve them before first use.
-Remove this installation with `rm -rf "$HOME/.local/opt/simrv"`.
+See [Uninstall and clean up](#uninstall-and-clean-up) when you no longer need it.
 
 ## Build from source on macOS
 
-The macOS build is validated on macOS 26 with GCC 16 across both supported host architectures.
+The release workflow validates macOS 26 with GCC 16 on Apple silicon.
 The source build and release archive require Homebrew's Boost and libslirp libraries. CI smoke
 tests do not qualify every TUI feature.
 
@@ -66,36 +64,31 @@ available.
 
 ## Portable archive
 
-Portable archives contain the runtime component only and are fully statically linked against musl.
+Portable archives contain the simulator, tools, test runners, and development files. Their
+executables are fully statically linked against musl. They cannot load shared-library extensions;
+use a native package or source build for device, CFU, or parity plugins. The bundled C++ SDK was
+built against musl and requires a compatible musl toolchain and dependencies. The contents of
+older releases may differ; inspect the archive file list before installing.
 Use the `x86_64` archive for x86_64 Linux and the `aarch64` archive for 64-bit ARM Linux; neither
-needs host glibc or SimRV runtime libraries. Extract the matching archive into
-`/usr/local` while removing the archive's leading `usr/` directory:
+needs host glibc or SimRV runtime libraries. For a per-user install, extract into a dedicated,
+versioned prefix, replacing `VERSION` with the downloaded release version:
 
 ```bash
-ARCH=aarch64 # use x86_64 on x86_64 Linux
+ARCH="$(uname -m)" # x86_64 or aarch64
+SIMRV_PREFIX="$HOME/.local/opt/simrv-vVERSION"
 tar -tzf "SimRV-linux-${ARCH}-vVERSION.tar.gz"
-sudo tar -xzf "SimRV-linux-${ARCH}-vVERSION.tar.gz" \
-  --strip-components=1 -C /usr/local
+mkdir -p "$SIMRV_PREFIX"
+tar -xzf "SimRV-linux-${ARCH}-vVERSION.tar.gz" \
+  --strip-components=1 -C "$SIMRV_PREFIX"
+export PATH="$SIMRV_PREFIX/bin:$PATH"
 simrv --version
 ```
 
-This is the recommended option for older distributions, containers, and compute servers.
-
-For a per-user install without administrator rights, extract it under `~/.local` instead:
-
-```bash
-mkdir -p "$HOME/.local"
-ARCH=aarch64 # use x86_64 on x86_64 Linux
-tar -xzf "SimRV-linux-${ARCH}-vVERSION.tar.gz" \
-  --strip-components=1 -C "$HOME/.local"
-"$HOME/.local/bin/simrv" --version
-```
-
-Add `~/.local/bin` to `PATH` if it is not already there. The archive does not register with the
-system package manager; native `.deb` and `.rpm` installs normally need administrator rights.
-
-Remove the installed files using the archive's file list, or replace them by extracting a newer
-archive at the same prefix. Use a native package when managed upgrades and removal matter.
+Add the `PATH` export to your shell startup file for future sessions. The archive is useful on
+older distributions, containers, and compute servers. It does not register with the package manager
+or remove files left by older versions. Use a new prefix when upgrading; after inspecting its
+contents, remove an old dedicated prefix when it is no longer needed. Native `.deb` and `.rpm`
+installs normally need administrator rights but provide managed upgrades and removal.
 
 ## Fedora and RPM systems
 
@@ -140,7 +133,12 @@ simrv --version
 
 The optional `simrv-devel` package provides the C++ SDK; the `simrv-tools` and `simrv-tests`
 packages also depend on the matching `simrv` version. Install the needed `.deb` files with the
-same command.
+same command. For example, to add the tools and headers for extension development:
+
+```bash
+sudo apt install ./simrv-deb/simrv-tools_*_"$DEB_ARCH".deb \
+  ./simrv-deb/simrv-devel_*_"$DEB_ARCH".deb
+```
 Upgrade from a newer bundle or remove packages with
 `sudo apt remove simrv simrv-devel simrv-tools simrv-tests`.
 
@@ -155,10 +153,9 @@ sudo apt install ./simrv-deb/simrv_*_"$DEB_ARCH".deb \
 ## C++ development package
 
 The native `simrv-devel` package contains SimRV's public C++ headers, the static runtime library,
-and the CMake package that exports `SimRV::runtime`. It is optional and is not part of the portable
-TGZ. Native SDK packages are qualified on Ubuntu 24.04 and RHEL 10-compatible systems; the SDK
-expects a C++23-capable compiler. Source installs also provide the CMake package and do not require
-a native development package.
+and the CMake package that exports `SimRV::runtime`. It is optional for native packages. Native SDK
+packages are qualified on Ubuntu 24.04 and RHEL 10-compatible systems; the SDK expects a C++23-capable compiler. Source installs also provide the
+CMake package and do not require a native development package.
 
 Link the exported target from a CMake project:
 
@@ -172,8 +169,9 @@ consumer can then include public headers such as `simrv/core/MachineConfig.hpp`.
 
 The native package puts the CMake config in the system search path. A full source install also
 installs the SDK under its chosen prefix; for the default `/usr/local/simrv` source prefix, pass
-`-DCMAKE_PREFIX_PATH=/usr/local/simrv` when configuring the consumer. The runtime-only TGZ has no
-headers, library, or CMake package and cannot serve as an SDK.
+`-DCMAKE_PREFIX_PATH=/usr/local/simrv` when configuring the consumer. The portable archive also
+includes the SDK, built for musl; consumers need a compatible musl toolchain and dependencies,
+including pkg-config and libslirp development files.
 
 ## Supported Linux distributions
 
@@ -191,8 +189,11 @@ checked in release CI. Portable TGZ archives are published for both Linux archit
 | DEB | Ubuntu 24.04 and Debian sid | `amd64` and `arm64` packages, built against Ubuntu 24.04; the simulator statically links its C++ runtime. |
 | Static TGZ | Fedora 40, Ubuntu 22.04/24.04, and Debian 12/13 | `x86_64` and `aarch64` archives; no glibc, libstdc++, or TOML runtime packages required. |
 
-This table lists the distributions exercised in release CI; unlisted distributions are not covered
-by that compatibility testing. Validate the archive on an unlisted host before deployment.
+The distribution matrix exercises these systems on `x86_64`. Separate native package jobs build
+and test RPMs on Rocky Linux 10 and DEBs on Ubuntu 24.04 for both `x86_64` and `aarch64`; the
+portable archives are built and smoke-tested on Alpine for both architectures. The additional
+distribution-matrix entries do not establish `aarch64` coverage. Unlisted distributions are not
+covered by that compatibility testing; validate the archive on an unlisted host before deployment.
 
 ## What the packages include
 
@@ -204,8 +205,9 @@ by that compatibility testing. Validate the archive on an unlisted host before d
 | `simrv-tests` | Architectural compliance test drivers (ACT4 and Vector test runners) | Standalone test execution drivers; requires separately prepared test suites |
 
 Packages do not include a RISC-V cross compiler, generated guest ELF files, Linux images, or
-external test suites. The example Makefiles build into `/tmp` by default; install a RISC-V ELF
-toolchain to build them. The sample mission and its source are installed under
+external test suites. Install a RISC-V ELF toolchain to build the examples. The ISA lesson
+Makefile writes to `/tmp` by default; the hello Makefile uses a local build directory unless
+`OUT` is set. The sample mission and its source are installed under
 `/usr/share/doc/SimRV/examples/isa`. Copy that tree to a writable directory before building an
 installed example. For example, with a RISC-V GCC toolchain whose executable is named
 `riscv64-unknown-elf-gcc`:
@@ -226,7 +228,8 @@ copied source tree. The side-by-side mission layout needs a terminal at least 14
 
 ## Build from source
 
-Source builds require a C++23 compiler, CMake 3.31 or newer, and Ninja:
+Source builds require a C++23 compiler, CMake 3.31 or newer, Ninja, Boost headers, libslirp
+development files, and pkg-config:
 
 ```bash
 git clone https://github.com/archlab-sciencetokyo/SimRV.git
@@ -251,6 +254,31 @@ choose another prefix, configure with `-DCMAKE_INSTALL_PREFIX=/path/to/prefix` o
 one install with `cmake --install build/rv64-release --prefix /path/to/prefix`. In either case,
 the executable is installed under `<prefix>/bin` and SimRV data under `<prefix>/share/SimRV`.
 
+For a per-user Linux installation with tools, headers, and shared-plugin support, build the package
+binaries with the Linux builder enabled, then install to a dedicated prefix. This uses the host
+compiler and libraries, which must be available to your account:
+
+```bash
+cmake --preset rv64-release -DSIMRV_ENABLE_LINUX_TOOLS=ON
+cmake --build --preset rv64-release --target simrv-package-binaries
+cmake --install build/rv64-release --prefix "$HOME/.local/opt/simrv"
+export PATH="$HOME/.local/opt/simrv/bin:$PATH"
+simrv --version
+```
+
+On macOS, use the GCC configuration from [Build from source on macOS](#build-from-source-on-macos),
+then build and install its package binaries without the Linux-only image builder:
+
+```bash
+cmake --build build/macos --target simrv-package-binaries --parallel 2
+cmake --install build/macos --prefix "$HOME/.local/opt/simrv"
+export PATH="$HOME/.local/opt/simrv/bin:$PATH"
+```
+
+Use `-DCMAKE_PREFIX_PATH="$HOME/.local/opt/simrv"` when configuring an extension or SDK consumer.
+Add the `PATH` export to your shell startup file for future sessions. The dedicated prefix can be
+removed after inspecting its contents; see [Uninstall and clean up](#uninstall-and-clean-up).
+
 The install also includes
 `/usr/local/simrv/share/SimRV/SimRVBuildMetadata.json`. It records the SimRV version, source Git
 revision, target XLEN, compiler, generator, host platform, and optional `SOURCE_DATE_EPOCH` used
@@ -267,11 +295,66 @@ eval "$(simrv-tools completion bash)"
 eval "$(simrv-tools completion zsh)"
 
 # Fish (run once to install for future sessions):
+mkdir -p ~/.config/fish/completions
 simrv-tools completion fish > ~/.config/fish/completions/simrv.fish
 ```
 
 Build `rv32-release` only when a native RV32 strict-width implementation is required for
 verification. Normal users should use the RV64-capable build.
+
+## First run
+
+The runtime package includes source for a small bare-metal hello program, but not a RISC-V cross
+compiler or prebuilt guest ELF. Install a bare-metal RISC-V GCC toolchain and ensure
+`riscv64-unknown-elf-gcc` and `riscv64-unknown-elf-objcopy` are on `PATH`. Copy the example from
+`<prefix>/share/doc/SimRV/examples/hello` to a writable directory (`<prefix>` is `/usr` for native
+packages, or your chosen archive or source-install prefix):
+
+```bash
+example_dir="$(mktemp -d)"
+cp -R /usr/share/doc/SimRV/examples/hello "$example_dir/"
+make -C "$example_dir/hello" XLEN=64 OUT=/tmp/simrv-hello-rv64
+simrv --cli --baremetal -m /tmp/simrv-hello-rv64/hello.elf
+```
+
+Replace `/usr` in the copy command with your installation prefix if needed. The copied source is
+in `$example_dir`; remove it after inspection if you no longer need it. A successful run prints
+`Hello from SimRV!`, followed by the example's counting and arithmetic output. For a differently
+named toolchain, pass `RISCV_PREFIX=<compiler-prefix>` to `make`.
+
+## Uninstall and clean up
+
+Remove native packages with the package manager commands above. For a macOS archive or source
+installation in a dedicated prefix, inspect that directory and remove it only if it contains no
+other files you need. For a dedicated per-user prefix, for example:
+
+```bash
+SIMRV_PREFIX="$HOME/.local/opt/simrv-vVERSION" # use your actual dedicated prefix
+ls -la "$SIMRV_PREFIX"
+# After checking the contents:
+rm -rf "$SIMRV_PREFIX"
+```
+
+Source installs into a shared prefix can be inspected using the build tree's `install_manifest.txt`; do
+not blindly delete its entries, because files may have been replaced by another installation. The
+manifest may also omit install-time aliases. If the build tree or original portable archive is gone,
+there is no complete automatic uninstall record: inspect the prefix and remove only confirmed SimRV
+files, or use a package manager for future installations.
+
+Uninstalling does not remove user-created projects or guest images. Optional files to inspect and
+remove separately include:
+
+- Linux builder caches: `${XDG_CACHE_HOME:-$HOME/.cache}/SimRV/linux-build`.
+- Linux builder images: `${XDG_DATA_HOME:-$HOME/.local/share}/SimRV/images` (these may contain valuable guest data).
+- Linux builder version settings: `${XDG_CONFIG_HOME:-$HOME/.config}/SimRV/linux-versions.conf`.
+- TUI preferences: `${XDG_CONFIG_HOME:-$HOME/.config}/simrv/tui.conf`, or the path selected by
+  `SIMRV_TUI_PREFERENCES` when it names a file (`off` disables persistence).
+- User-installed extensions: `${XDG_DATA_HOME:-$HOME/.local/share}/simrv/extensions` and `plugins`.
+- Example projects, `/tmp/simrv-hello-rv64`, and any custom build or image directories chosen via environment variables.
+- Shell startup changes for `PATH` or completion, and the Fish completion file if you created one.
+
+Review each location before removal. Source checkouts can also contain build trees and `images/`;
+keep any work or guest data you need before deleting them.
 
 ## Next steps
 
