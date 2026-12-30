@@ -55,7 +55,7 @@ if [ -d /ccache ]; then
 fi
 
 cmake -S . -B build/rv64-musl-release -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release -DSIMRV_XLEN=64 \
+    -DCMAKE_BUILD_TYPE=Release -DSIMRV_XLEN=64 -DSIMRV_ENABLE_LINUX_TOOLS=ON \
     -DCMAKE_C_COMPILER_LAUNCHER=ccache \
     -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
     -DSIMRV_X86_64_V3_BASELINE=OFF \
@@ -65,7 +65,7 @@ cmake -S . -B build/rv64-musl-release -G Ninja \
     -DPKG_CONFIG_ARGN=--static \
     -DCMAKE_PROJECT_SimRV_INCLUDE="${PWD}/.github/scripts/static-library-search.cmake" \
     -DCMAKE_EXE_LINKER_FLAGS="-L/usr/local/lib -static -static-libgcc -static-libstdc++"
-cmake --build build/rv64-musl-release --target SimRV --parallel "$(nproc)"
+cmake --build build/rv64-musl-release --target simrv-package-binaries --parallel "$(nproc)"
 
 file build/rv64-musl-release/simrv | grep -E 'statically linked|static-pie linked'
 if readelf -d build/rv64-musl-release/simrv | grep -q ' NEEDED '; then
@@ -75,14 +75,50 @@ fi
 
 mkdir -p portable-package
 cpack --config build/rv64-musl-release/CPackConfig.cmake -G TGZ \
-    -D CPACK_COMPONENTS_ALL=Runtime -B portable-package
+    -D CPACK_COMPONENTS_ALL="Runtime;Tools;Tests;Development" \
+    -D CPACK_COMPONENTS_GROUPING=ALL_COMPONENTS_IN_ONE -B portable-package
 archive_count="$(find portable-package -maxdepth 1 -type f -name '*.tar.gz' | wc -l | tr -d ' ')"
 test "$archive_count" -eq 1
 archive="$(find portable-package -maxdepth 1 -type f -name '*.tar.gz' | head -n 1)"
 mv "$archive" "$asset"
 tar -tzf "$asset" > portable-archive.list
-grep -q '^usr/share/SimRV/SimRVBuildMetadata.json$' portable-archive.list
+for entry in usr/bin/simrv usr/bin/simrv-tools usr/bin/simrv-benchmark \
+    usr/bin/simrv-config-wizard usr/bin/simrv-cpu-wizard \
+    usr/bin/simrv-rtl-parity usr/bin/simrv-parity usr/bin/simrv-act4-tests usr/bin/simrv-act \
+    usr/bin/simrv-vector-tests usr/bin/simrv-vector usr/bin/simrv-linux-builder \
+    usr/bin/simrv-buildroot-post-build usr/bin/simrv-linux-builder-post-build \
+    usr/include/simrv/device/ExternalDevice.h \
+    usr/share/cmake/SimRV/SimRVConfig.cmake usr/share/SimRV/SimRVBuildMetadata.json; do
+    grep -qx "$entry" portable-archive.list
+done
+for binary in simrv simrv-tools simrv-benchmark simrv-config-wizard simrv-rtl-parity \
+    simrv-act4-tests simrv-vector-tests simrv-linux-builder simrv-buildroot-post-build; do
+    file "build/rv64-musl-release/$binary" | grep -E 'statically linked|static-pie linked'
+    if readelf -d "build/rv64-musl-release/$binary" | grep -q ' NEEDED '; then
+        echo "$binary has dynamic library dependencies" >&2
+        exit 1
+    fi
+    "build/rv64-musl-release/$binary" --version >/dev/null
+done
 grep -q '^usr/share/SimRV/schemas/simrv-build-metadata.schema.json$' portable-archive.list
+# Validate the exported SDK against the actual archive, with the same musl toolchain and
+# static dependencies used to produce it. A glibc host toolchain cannot consume this SDK.
+sdk_test_dir="$(mktemp -d)"
+mkdir -p "$sdk_test_dir/extracted"
+tar -xzf "$asset" -C "$sdk_test_dir/extracted"
+for binary in simrv simrv-tools simrv-benchmark simrv-config-wizard simrv-cpu-wizard \
+    simrv-rtl-parity simrv-parity simrv-act4-tests simrv-act simrv-vector-tests simrv-vector \
+    simrv-linux-builder simrv-buildroot-post-build simrv-linux-builder-post-build; do
+    "$sdk_test_dir/extracted/usr/bin/$binary" --version >/dev/null
+done
+cmake -S tests/package-consumer -B "$sdk_test_dir/consumer" -G Ninja \
+    -DCMAKE_PREFIX_PATH="$sdk_test_dir/extracted/usr" \
+    -DPKG_CONFIG_ARGN=--static \
+    -DCMAKE_PROJECT_INCLUDE="${PWD}/.github/scripts/static-library-search.cmake" \
+    -DCMAKE_EXE_LINKER_FLAGS="-L/usr/local/lib -static -static-libgcc -static-libstdc++"
+cmake --build "$sdk_test_dir/consumer"
+"$sdk_test_dir/consumer/simrv-package-consumer"
+rm -rf "$sdk_test_dir"
 build/rv64-musl-release/simrv --version >/dev/null
 build/rv64-musl-release/simrv --isa-info >/dev/null
 build/rv64-musl-release/simrv --license >/dev/null
