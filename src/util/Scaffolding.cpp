@@ -30,7 +30,7 @@ struct DeviceSeed {
     std::string compatible = "custom,device";
     uint64_t base = 0x10050000ULL;
     uint64_t size = 0x1000ULL;
-    uint32_t irq = 16;
+    uint32_t irq = 0;
 };
 
 auto escape_c_string(std::string_view value) -> std::string {
@@ -91,6 +91,7 @@ void write_extension_cmake(const fs::path& cmake_path, std::string_view target_n
                << "endif()\n\n"
                << "set_target_properties(" << target_name << " PROPERTIES\n"
                << "    PREFIX \"lib\"\n"
+               << "    SUFFIX \".so\"\n"
                << "    OUTPUT_NAME \"" << target_name << "\"\n"
                << ")\n";
 }
@@ -247,7 +248,7 @@ auto scaffold_device_plugin_seeded(std::string_view name, std::string_view outpu
         << "dram_base = 0x80000000\n"
         << "dram_size = 0x10000000\n\n"
         << "[plugins]\n"
-        << name_str << " = \"./build/lib" << target_name << ".so\"\n\n"
+        << "device = \"./build/lib" << target_name << ".so\"\n\n"
         << "[device.custom-mmio." << name_str << "]\n"
         << "name = \"" << name_str << "\"\n"
         << "compatible = " << std::quoted(seed.compatible) << "\n"
@@ -333,10 +334,11 @@ auto scaffold_device_plugin_from_dtb(std::string_view dtb_path, std::string_view
         return false;
     }
     const auto& selected = platform->devices[choice - 1];
-    DeviceSeed seed{selected.compatible, selected.base.raw(), selected.size, selected.irq};
+    DeviceSeed seed{selected.compatible, selected.base.raw(), selected.size, 0};
     std::println(
         "\nNote: DTBs describe device identity and address ranges, not register layouts.\n"
-        "The generated read/write handlers are editable starter examples.");
+        "The generated read/write handlers are editable starter examples.\n"
+        "Custom MMIO configurations use irq=0; the DTB interrupt is not copied.");
     return scaffold_device_plugin_seeded(selected.name, output, seed);
 }
 

@@ -157,6 +157,12 @@ void verify_metadata(const fs::path& root, const fs::path& manifest_override) {
         fail("CITATION.cff must define date-released");
     }
 
+    const auto zenodo = Json::parse(read_file_string(root / ".zenodo.json"), nullptr, false);
+    if (!zenodo.is_object() || !zenodo.contains("version") || !zenodo["version"].is_string() ||
+        zenodo["version"].get<std::string>() != version) {
+        fail(".zenodo.json version must match source version " + version);
+    }
+
     const auto expected_tag = "v" + version;
     if (manifest_json.value("version", std::string{}) != version) {
         fail("manifest version != source version " + version);

@@ -9,13 +9,17 @@ trace artifacts to caller-selected directories. Parity plugins are resolved via 
 [extension search paths](extending-platforms.md#extension-search-paths) (`SIMRV_EXTENSION_PATH`,
 `extensions/`, etc.) as device and CFU plugins:
 
+Set `SIMRV_PREFIX` to the SimRV installation prefix (or omit `-DCMAKE_PREFIX_PATH` for a system
+package), then scaffold and build a starter:
+
 ```sh
 simrv-tools scaffold parity my_reference ./my_reference
-simrv-rtl-parity --plugin ./libmy-reference.so --list-targets
-simrv-rtl-parity --plugin ./libmy-reference.so my-reference \
-  --config ./my-platform.cfg --work-dir ./parity-work --trace-dir ./parity-traces
+cmake -S ./my_reference -B ./my_reference/build -DCMAKE_PREFIX_PATH="$SIMRV_PREFIX"
+cmake --build ./my_reference/build
+simrv-rtl-parity --plugin ./my_reference/build/libsimrv-my_reference-parity.so --list-targets
 ```
 
+The starter lists its target but cannot run benchmarks until its reference adapter is implemented.
 Use `simrv-rtl-parity --tune` to enable calibration. Tuning uses the target plugin and selected `.cfg`
 file; review the resulting values before applying them.
 

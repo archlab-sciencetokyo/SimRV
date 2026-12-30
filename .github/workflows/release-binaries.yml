@@ -898,6 +898,13 @@ jobs:
             tar -xzf "${archive}" -C extracted
             test -x extracted/usr/bin/simrv
             simrv_command=extracted/usr/bin/simrv
+            for tool in simrv-tools simrv-benchmark simrv-config-wizard simrv-cpu-wizard \
+              simrv-rtl-parity simrv-parity simrv-act4-tests simrv-act simrv-vector-tests \
+              simrv-vector simrv-linux-builder simrv-buildroot-post-build simrv-linux-builder-post-build; do
+              "extracted/usr/bin/$tool" --version
+            done
+            test -f extracted/usr/include/simrv/device/ExternalDevice.h
+            test -f extracted/usr/share/cmake/SimRV/SimRVConfig.cmake
           elif [[ "${{ matrix.family }}" == rpm ]]; then
             dnf install -y findutils
             runtime="$(find staging -name 'simrv-[0-9]*.rpm' -type f | head -n 1)"

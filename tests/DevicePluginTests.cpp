@@ -593,11 +593,12 @@ void test_scaffolding_and_formalized_configs() {
         TEST_CHECK(
             simrv::core::load_platform_config(tmp_dev_dir / "my_accel.cfg", cpu_model, soc_config));
         TEST_CHECK(!soc_config.plugins.empty());
-        TEST_CHECK(soc_config.plugins[0].find("my_accel") != std::string::npos);
+        TEST_CHECK(soc_config.plugins[0] == "./build/libsimrv-my_accel-plugin.so");
         TEST_CHECK(!soc_config.devices.empty());
         TEST_CHECK(soc_config.devices[0].kind == simrv::core::SoCDeviceKind::CustomMmio);
         TEST_CHECK(soc_config.devices[0].name == "my_accel");
         TEST_CHECK(soc_config.devices[0].base == 0x10050000);
+        TEST_CHECK(soc_config.validate().has_value());
     }
 
     // 2. Scaffold CFU plugin

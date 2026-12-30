@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: 'If you use SimRV in your research, please cite it as below.'
+message: 'If you use SimRV in your research, please cite it as below. Project supervisor: Kenji Kise.'
 type: software
 title: 'SimRV: A Dual-Width Explainable RISC-V System Simulator'
 version: 3.1.0-beta.1

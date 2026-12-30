@@ -45,62 +45,25 @@ Download the portable archive or native package bundle from
 [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases), then follow the
 [installation guide](user/install.md). Build from source when developing SimRV itself.
 
-### 1. Host Platforms and Source Builds
+### Host platforms
 
-Release artifacts support Linux (`x86_64`, `aarch64`) and macOS (`arm64`). Linux has
-RPM and DEB package bundles plus static musl archives; macOS archives include the simulator and
-companion binaries. VirtIO-FS directory sharing is Linux-only. User-mode networking uses libslirp
-on Linux and macOS. SimRV relies on POSIX terminal I/O, file-descriptor, polling, and process APIs
-that Windows does not provide natively; use WSL2 to run the Linux build on Windows.
+Release artifacts support Linux (`x86_64`, `aarch64`) and macOS (`arm64`). Linux has RPM and
+DEB bundles and static musl archives; macOS archives include the simulator and companion tools.
+Windows users can run the Linux build in WSL2. See the [installation guide](user/install.md) for
+package contents, dependencies, and per-user installation.
 
-SimRV requires a modern C++23 compiler (**Clang 22+** or **GCC 16+**), **CMake 3.31+**, and **Ninja**.
+### Run your first workload
 
-=== "RV64 Target (Default)"
-    ```bash
-    git clone https://github.com/archlab-sciencetokyo/SimRV.git
-    cd SimRV
+Follow [First run](user/install.md#first-run) to install a RISC-V cross toolchain and build the
+included hello example. Then launch it with the TUI or run it headlessly:
 
-    # Configure and build RV64 release target
-    cmake --preset rv64-release
-    cmake --build --preset rv64-release -j$(nproc)
-    ```
+```bash
+simrv --baremetal -m /tmp/simrv-hello-rv64/hello.elf
+simrv --cli --baremetal -m /tmp/simrv-hello-rv64/hello.elf
+```
 
-=== "RV32 Target"
-    ```bash
-    git clone https://github.com/archlab-sciencetokyo/SimRV.git
-    cd SimRV
-
-    # Configure and build RV32 release target
-    cmake --preset rv32-release
-    cmake --build --preset rv32-release -j$(nproc)
-    ```
-
-### 2. Run Your First Workload
-
-=== "Interactive TUI Mode (Default)"
-    ```bash
-    # Launch interactive terminal workbench
-    ./build/rv64-release/simrv -m examples/isa/bin/demo.elf
-    ```
-
-=== "Headless CLI Execution"
-    ```bash
-    # Fast instruction simulation
-    ./build/rv64-release/simrv --cli -m examples/isa/bin/demo.elf -b
-
-    # Cycle-accurate simulation with 5-stage pipeline
-    ./build/rv64-release/simrv --cli --mode cycle-accurate --pipeline 5stage -m examples/isa/bin/demo.elf
-    ```
-
-=== "Boot Linux"
-    ```bash
-    # Boot Linux with its supplied device tree
-    ./build/rv64-release/simrv --cli \
-      -m images/rv64/alpine-gui/opensbi-linux-payload.elf \
-      --dtb images/rv64/alpine-gui/devicetree.dtb \
-      -D images/rv64/alpine-gui/rootfs.img \
-      -s 20000000
-    ```
+For a Linux guest, follow the [Linux image guide](user/linux.md) to obtain or build a matching
+firmware image, root filesystem, and device tree.
 
 ---
 

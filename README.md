@@ -76,14 +76,14 @@ Browse the **[SimRV stable documentation](https://archlab-sciencetokyo.github.io
 
 Pre-built Linux artifacts include RPM and DEB bundles for `x86_64` and `aarch64`, plus static musl
 archives for both architectures. macOS release archives include the simulator and companion
-binaries for `arm64` and `x86_64`. Download them from [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases)
+binaries for `arm64`. Download them from [GitHub Releases](https://github.com/archlab-sciencetokyo/SimRV/releases)
 and follow the **[installation guide](https://archlab-sciencetokyo.github.io/SimRV/stable/user/install/)**
 for installation, upgrades, and source builds.
 
 ### Supported Host Platforms
 
 - **Linux (`x86_64` and `aarch64`)**: Native RPM/DEB packages, portable static musl archives, VirtIO-FS, and `libslirp` user-mode networking.
-- **macOS (`arm64` and `x86_64`)**: Release archives and source builds, with `libslirp` networking; VirtIO-FS is Linux-only.
+- **macOS**: Apple silicon (`arm64`) release archives and source builds, with `libslirp` networking; VirtIO-FS is Linux-only.
 - **Windows**: Supported via **WSL2** (native Windows is not supported due to POSIX terminal and process APIs).
 
 ### Building from Source
@@ -101,7 +101,9 @@ The `rv64-release` build runs both RV64 and RV32 guest workloads. A strict-width
 
 ## Quick Start
 
-Launch `simrv` normally (or pass `--tui`) to explore an image with the interactive TUI, or pass `--cli` for scripted and headless runs:
+Build a guest ELF with the [first-run instructions](https://archlab-sciencetokyo.github.io/SimRV/stable/user/install/#first-run),
+then launch `simrv` normally (or pass `--tui`) for the interactive TUI, or pass `--cli` for
+scripted and headless runs. Replace `hello.elf` below with your guest path:
 
 ```bash
 # Check host environment and qualified ISA summary
@@ -137,6 +139,11 @@ SimRV can be extended at runtime without modifying or recompiling the simulator:
 | **Device Plugins** (`--plugin`) | `SimRvExternalDevice` C ABI (`simrv_device_plugin_init`) | Loosely-coupled MMIO peripherals on the TileLink interconnect |
 | **CPU & SoC Models** (`--config`) | INI model & platform files | Custom pipeline widths, cache hierarchies, branch predictors, and memory maps |
 | **C++ Runtime SDK** (`SimRV::runtime`) | Installed CMake package + headers | Embedding SimRV in external C++ harnesses and co-simulation tools |
+
+Install `simrv-tools` for the scaffold commands and `simrv-devel` for plugin headers on Linux.
+The portable Linux archive includes tools and headers, but its static musl runtime cannot load
+shared plugins. The macOS release archive includes the tools but not the headers. See the [installation guide](https://archlab-sciencetokyo.github.io/SimRV/stable/user/install/)
+for alternatives and cleanup.
 
 Scaffold starter projects directly from the CLI:
 

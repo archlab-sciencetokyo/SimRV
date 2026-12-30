@@ -20,9 +20,11 @@ unqualified areas.
 
 ## Run the golden bare-metal path
 
+Follow the [first-run instructions](install.md#first-run) to build the included hello example,
+then run:
+
 ```bash
-make -C examples/hello XLEN=64
-simrv --cli --baremetal -m examples/hello/build-rv64/hello.elf
+simrv --cli --baremetal -m /tmp/simrv-hello-rv64/hello.elf
 ```
 
 The guest writes to the simulated UART and exits through `tohost`. For a graphical Linux image,

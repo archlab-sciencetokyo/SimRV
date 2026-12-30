@@ -9,6 +9,8 @@
 #include <regex>
 #include <string>
 
+#include "simrv/util/Json.hpp"
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -135,6 +137,20 @@ int main() {
         std::smatch match;
         const std::regex date_re(R"(date-released:\s+\S+)");
         expect(std::regex_search(citation, match, date_re));
+    };
+
+    "zenodo_metadata_matches_source_version"_test = [&] {
+        const auto metadata =
+            simrv::util::Json::parse(read_file_string(root / ".zenodo.json"), nullptr, false);
+        expect(metadata.is_object());
+        if (metadata.is_object()) {
+            expect(metadata.contains("version"));
+            if (metadata.contains("version") && metadata["version"].is_string()) {
+                expect(metadata["version"].get<std::string>() == source_ver);
+            } else {
+                expect(false);
+            }
+        }
     };
 
     "packaging_and_zero_python_dependencies"_test = [&] {

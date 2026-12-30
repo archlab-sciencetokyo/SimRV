@@ -6,18 +6,20 @@ SimRV features an interactive split-screen Terminal User Interface (TUI) workben
 
 ## 1. Quick Start
 
-The TUI is the default interface when running `simrv` without the `--cli` flag:
+The TUI is the default interface when running `simrv` without the `--cli` flag. First build the
+hello guest using the [first-run instructions](install.md#first-run):
 
 ```bash
 # Launch interactive TUI workbench with a guest binary
-simrv -m examples/isa/bin/demo.elf
+simrv -m /tmp/simrv-hello-rv64/hello.elf
 
 # Launch in cycle-accurate mode with a 5-stage pipeline
-simrv --ca --pipeline 5stage -m examples/isa/bin/demo.elf
+simrv --ca --pipeline 5stage -m /tmp/simrv-hello-rv64/hello.elf
 
-# Boot Linux interactively with graphical/serial console
+# Boot a prepared Linux guest (see the Linux image guide)
 simrv --os -m images/rv64/alpine-gui/opensbi-linux-payload.elf \
-      -D images/rv64/alpine-gui/rootfs.img
+      -D images/rv64/alpine-gui/rootfs.img \
+      -f images/rv64/alpine-gui/devicetree.dtb
 ```
 
 ---

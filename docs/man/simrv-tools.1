@@ -17,10 +17,16 @@ Write a CPU model configuration from a preset. Omit FILE or use \fB-\fR to write
 Generate an editable external MMIO device plugin project.
 .TP
 .B scaffold device --from-dtb DTB [DIR]
-Choose an MMIO node from a compiled device tree and seed the plugin source and platform config with its compatible string, address range, and simple IRQ.
+Choose an MMIO node from a compiled device tree and seed the plugin source and platform config with its compatible string and address range. Custom MMIO configurations use IRQ 0; the DTB interrupt is not copied.
 .TP
 .B scaffold cfu NAME [DIR|FILE]
 Generate a starter custom function unit plugin project.
+.TP
+.B scaffold parity NAME [DIR|FILE]
+Generate a starter RTL parity target plugin project.
+.TP
+.B extensions list
+List extension search paths and discovered shared libraries.
 .TP
 .B mission check FILE
 Validate and preview a classroom mission file.
