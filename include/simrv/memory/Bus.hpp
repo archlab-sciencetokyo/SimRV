@@ -159,6 +159,7 @@ class Bus {
                            uint32_t /*strb*/ = 0xFFFFFFFFU) -> AxiResp {
         return AxiResp::Decerr;
     }
+    virtual void set_axi_trace_enabled(bool /*enabled*/) {}
 
     [[nodiscard]] static constexpr auto ram_capabilities() -> TlManagerCapabilities {
         return kCoherentRamCapabilities;

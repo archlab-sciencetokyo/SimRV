@@ -10,23 +10,14 @@ auto ICache::handle_probe(const simrv::memory::TlChannelB& req, simrv::memory::T
     -> bool {
     const simrv::xlen::PhysAddr line_base =
         req.address & ~(static_cast<simrv::xlen::Address>(line_mask()));
-    const uint32_t set_idx = get_set_index(line_base);
-    const auto tag = get_tag(line_base);
-
+    const auto old_state = line_state(line_base);
     resp.opcode = simrv::memory::TlOpcodeC::ProbeAck;
     resp.address = line_base;
     resp.report = simrv::memory::TlReport::NtoN;
-
-    for (uint32_t w = 0; w < associativity(); ++w) {
-        auto& cache_line = line(set_idx, w);
-        if (cache_line.valid && cache_line.tag == tag) {
-            resp.report = simrv::memory::report_for(cache_line.state, req.cap);
-            cache_line.state = simrv::memory::mesi_for(req.cap);
-            cache_line.valid = cache_line.state != simrv::memory::MesiState::Invalid;
-            return true;
-        }
-    }
-    return false;
+    if (old_state == simrv::memory::MesiState::Invalid) return false;
+    resp.report = simrv::memory::report_for(old_state, req.cap);
+    (void)probe_line(line_base, simrv::memory::mesi_for(req.cap));
+    return true;
 }
 
 }  // namespace simrv::cache

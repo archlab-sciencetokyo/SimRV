@@ -32,6 +32,7 @@
 #include "simrv/device/Power.hpp"
 #include "simrv/device/ResetControlMmio.hpp"
 #include "simrv/device/Rtc.hpp"
+#include "simrv/device/SimpleFramebufferMmio.hpp"
 #include "simrv/device/Uart.hpp"
 #include "simrv/device/pci/PcieRootComplex.hpp"
 #include "simrv/memory/CoherenceHub.hpp"
@@ -577,11 +578,36 @@ auto Machine::initialize() -> std::expected<void, std::string> {
     if (config.cpu_model_config_override) {
         apply_cpu_model_runtime_config(*this, config, *config.cpu_model_config_override);
     }
+    const auto& axi_cfg = primary_hart().cpu_model_config.axi;
+    if (config.soc.bus_protocol == simrv::memory::BusProtocol::Axi4 && axi_cfg.enabled) {
+        auto spec = simrv::memory::kDefaultAxi4Spec;
+        if (axi_cfg.data_width_bytes == 4 || axi_cfg.data_width_bytes == 8 ||
+            axi_cfg.data_width_bytes == 16) {
+            spec.beat_bytes = axi_cfg.data_width_bytes;
+        }
+        if (axi_cfg.id_width_bits <= 32) {
+            spec.id_width_bits = static_cast<uint8_t>(axi_cfg.id_width_bits);
+        }
+        const uint32_t max_out =
+            std::max(axi_cfg.max_outstanding_reads, axi_cfg.max_outstanding_writes);
+        if (max_out > 0) {
+            spec.max_outstanding = max_out;
+        }
+        if (axi_cfg.burst_length_max > 0 && axi_cfg.burst_length_max <= 256) {
+            spec.max_burst_beats = static_cast<uint16_t>(axi_cfg.burst_length_max);
+        }
+        memory().configure_bus(spec);
+        memory().system_bus().set_axi_trace_enabled(axi_cfg.trace_axi);
+    }
+    const std::filesystem::path config_dir =
+        config.files.config_path.empty()
+            ? std::filesystem::path{}
+            : std::filesystem::path(config.files.config_path).parent_path();
     std::string cfu_plugin_path = config.files.cfu_plugin_path;
     const bool explicit_cfu_cli = !cfu_plugin_path.empty();
     if (cfu_plugin_path.empty()) cfu_plugin_path = primary_hart().cpu_model_config.cfu.plugin;
     if (!cfu_plugin_path.empty()) {
-        if (!primary_hart().cfu_unit.load_plugin(cfu_plugin_path)) {
+        if (!primary_hart().cfu_unit.load_plugin(cfu_plugin_path, config_dir)) {
             if (explicit_cfu_cli) {
                 const std::string err = "Failed to load CFU plugin: " + cfu_plugin_path;
                 simrv::log::error("{}", err);
@@ -593,14 +619,16 @@ auto Machine::initialize() -> std::expected<void, std::string> {
     }
 
     for (const auto& dev_plugin : config.files.device_plugins) {
-        if (!simrv::device::load_external_device_plugin(dev_plugin, device_registry())) {
+        if (!simrv::device::load_external_device_plugin(dev_plugin, device_registry(),
+                                                        config_dir)) {
             const std::string err = "Failed to load external device plugin: " + dev_plugin;
             simrv::log::error("{}", err);
             return std::unexpected(err);
         }
     }
     for (const auto& dev_plugin : config.soc.plugins) {
-        if (!simrv::device::load_external_device_plugin(dev_plugin, device_registry())) {
+        if (!simrv::device::load_external_device_plugin(dev_plugin, device_registry(),
+                                                        config_dir)) {
             const std::string err = "Failed to load SoC external device plugin: " + dev_plugin;
             simrv::log::error("{}", err);
             return std::unexpected(err);
@@ -719,6 +747,7 @@ auto Machine::initialize() -> std::expected<void, std::string> {
     runtime_->aplic_s = std::make_unique<simrv::device::Aplic>(
         this, simrv::device::Aplic::Privilege::Supervisor, aplic_s_region->base,
         aplic_s_region->size, runtime_->imsic_s.get());
+    runtime_->aplic_m->set_child(runtime_->aplic_s.get());
     runtime_->aplic_m->set_act_test_hooks(config.execution.act_test_hooks);
     PlatformBuilder::compose(*this);
     for (const auto& device : simrv::core::SoCDeviceRegistry::resolve(config.soc)) {
@@ -1050,7 +1079,13 @@ auto Machine::initialize() -> std::expected<void, std::string> {
             auto sec_cpu = std::make_unique<simrv::core::CPU>();
             sec_cpu->machine_ = this;
             sec_cpu->apply_cpu_model_config(primary_hart().cpu_model_config);
-            if (!cfu_plugin_path.empty()) sec_cpu->cfu_unit.load_plugin(cfu_plugin_path);
+            if (!cfu_plugin_path.empty() &&
+                !sec_cpu->cfu_unit.load_plugin(cfu_plugin_path, config_dir) && explicit_cfu_cli) {
+                const std::string err =
+                    std::format("Failed to load CFU plugin '{}' on hart {}", cfu_plugin_path, i);
+                simrv::log::error("{}", err);
+                return std::unexpected(err);
+            }
             sec_cpu->state().mhartid = i;
             sec_cpu->state().misa = initial_misa;
             sec_cpu->state().supervisor_mode_supported =
@@ -1146,13 +1181,20 @@ auto Machine::initialize() -> std::expected<void, std::string> {
                 auto extension = device_registry().create_mmio(*this, custom_cfg);
                 if (!extension && !dev.compatible.empty()) {
                     std::string default_args;
-                    if (!config.files.disk_path.empty()) {
-                        default_args = config.files.disk_path;
-                    } else if (config.files.binary_path.ends_with(".img") ||
-                               config.files.binary_path.ends_with(".raw") ||
-                               config.files.binary_path.ends_with(".ext4") ||
-                               config.files.binary_path.ends_with(".bin")) {
-                        default_args = config.files.binary_path;
+                    const bool is_storage_compat =
+                        dev.compatible.contains("mmc") || dev.compatible.contains("sd") ||
+                        dev.compatible.contains("blk") || dev.compatible.contains("block") ||
+                        dev.compatible.contains("disk") || dev.compatible.contains("nvme") ||
+                        dev.compatible.contains("flash");
+                    if (is_storage_compat) {
+                        if (!config.files.disk_path.empty()) {
+                            default_args = config.files.disk_path;
+                        } else if (config.files.binary_path.ends_with(".img") ||
+                                   config.files.binary_path.ends_with(".raw") ||
+                                   config.files.binary_path.ends_with(".ext4") ||
+                                   config.files.binary_path.ends_with(".bin")) {
+                            default_args = config.files.binary_path;
+                        }
                     }
                     if (simrv::device::autodiscover_external_device_plugin(
                             dev.compatible, default_args, device_registry())) {
@@ -1197,6 +1239,22 @@ auto Machine::initialize() -> std::expected<void, std::string> {
                     ? FramebufferFormat::R5G6B5
                     : FramebufferFormat::A8R8G8B8;
             framebuffer_geometry_.base = fb_info.base;
+            const auto fb_size = std::max<simrv::xlen::Address>(
+                static_cast<simrv::xlen::Address>(fb_info.size),
+                static_cast<simrv::xlen::Address>(framebuffer_geometry_.size_bytes()));
+            if (runtime_->framebuffer == nullptr &&
+                !ram_view().contains(framebuffer_geometry_.base,
+                                     static_cast<std::size_t>(fb_size)) &&
+                !memory().system_bus().router().is_range_mapped(framebuffer_geometry_.base,
+                                                                fb_size)) {
+                auto fb = std::make_unique<simrv::device::SimpleFramebufferMmio>(
+                    "simple-framebuffer", framebuffer_geometry_.base, fb_size,
+                    framebuffer_geometry_);
+                if (memory().system_bus().add_node(fb.get())) {
+                    runtime_->framebuffer = fb.get();
+                    runtime_->extension_mmios.push_back(std::move(fb));
+                }
+            }
         }
         const auto dt_cap = static_cast<std::size_t>(effective_dram_size - dtb_offset);
         if (final_blob.size() > dt_cap)

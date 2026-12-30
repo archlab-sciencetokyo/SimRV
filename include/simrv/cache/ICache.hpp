@@ -21,10 +21,18 @@ class ICache : public BaseCache<1024, 64, 8> {
 
     /// Read an instruction word or halfword at a physical address. Cross-line reads miss.
     [[nodiscard]] auto read(simrv::xlen::PhysAddr addr, uint32_t& data) -> bool {
-        return read_value(addr, data);
+        return read_value(simrv::xlen::VirtAddr{addr.raw()}, addr, data);
+    }
+    [[nodiscard]] auto read(simrv::xlen::VirtAddr vaddr, simrv::xlen::PhysAddr addr, uint32_t& data)
+        -> bool {
+        return read_value(vaddr, addr, data);
     }
     [[nodiscard]] auto read16(simrv::xlen::PhysAddr addr, uint16_t& data) -> bool {
-        return read_value(addr, data);
+        return read_value(simrv::xlen::VirtAddr{addr.raw()}, addr, data);
+    }
+    [[nodiscard]] auto read16(simrv::xlen::VirtAddr vaddr, simrv::xlen::PhysAddr addr,
+                              uint16_t& data) -> bool {
+        return read_value(vaddr, addr, data);
     }
     template <std::integral I>
     auto read(I, uint32_t&) = delete;
@@ -37,13 +45,11 @@ class ICache : public BaseCache<1024, 64, 8> {
    private:
     template <typename Value>
         requires(std::same_as<Value, uint16_t> || std::same_as<Value, uint32_t>)
-    [[nodiscard]] auto read_value(simrv::xlen::PhysAddr paddr, Value& data) -> bool {
+    [[nodiscard]] auto read_value(simrv::xlen::VirtAddr vaddr, simrv::xlen::PhysAddr paddr,
+                                  Value& data) -> bool {
         const auto addr = paddr.raw();
-        const uint32_t set_idx = get_set_index(paddr);
-        const auto tag = get_tag(paddr);
-        last_accessed_set_ = set_idx;
-
-        const auto [w, cache_line] = find_matching_line(set_idx, tag);
+        auto [set_idx, w, cache_line] = find_line_for_access(vaddr, paddr);
+        (void)set_idx;
         if (simrv::compiler::likely(cache_line != nullptr)) {
             const uint32_t byte_offset = addr & line_mask();
             if (simrv::compiler::likely(byte_offset + sizeof(Value) <= line_bytes())) {

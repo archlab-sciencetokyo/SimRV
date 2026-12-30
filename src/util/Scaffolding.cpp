@@ -1,6 +1,6 @@
 /**
  * @file Scaffolding.cpp
- * @brief Utilities for scaffolding starter CPU models and external device plugins.
+ * @brief Utilities for scaffolding starter CPU models and extension plugins.
  */
 #include "simrv/util/Scaffolding.hpp"
 
@@ -23,6 +23,9 @@
 namespace simrv::util {
 
 namespace {
+
+namespace fs = std::filesystem;
+
 struct DeviceSeed {
     std::string compatible = "custom,device";
     uint64_t base = 0x10050000ULL;
@@ -45,31 +48,104 @@ auto escape_c_string(std::string_view value) -> std::string {
     }
     return escaped;
 }
-}  // namespace
 
-static auto scaffold_device_plugin_seeded(std::string_view name, std::string_view output,
-                                          const DeviceSeed& seed) -> bool {
+auto sanitize_c_identifier(std::string_view name) -> std::string {
+    std::string result(name);
+    for (auto& ch : result) {
+        const bool is_alnum =
+            (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+        if (!is_alnum && ch != '_') ch = '_';
+    }
+    if (result.empty() || (result.front() >= '0' && result.front() <= '9')) {
+        result.insert(result.begin(), '_');
+    }
+    return result;
+}
+
+void write_extension_cmake(const fs::path& cmake_path, std::string_view target_name,
+                           std::string_view source_file, std::string_view header_path) {
+    std::ofstream cmake_file(cmake_path);
+    cmake_file << "cmake_minimum_required(VERSION 3.20)\n"
+               << "project(" << target_name << " LANGUAGES C)\n\n"
+               << "# Find SimRV development package (provided by simrv-devel) if installed\n"
+               << "find_package(SimRV 3.0 CONFIG QUIET COMPONENTS Development)\n\n"
+               << "add_library(" << target_name << " SHARED " << source_file << ")\n\n"
+               << "if(TARGET SimRV::simrv-devel)\n"
+               << "    target_link_libraries(" << target_name << " PRIVATE SimRV::simrv-devel)\n"
+               << "elseif(TARGET SimRV::devel)\n"
+               << "    target_link_libraries(" << target_name << " PRIVATE SimRV::devel)\n"
+               << "else()\n"
+               << "    find_path(SIMRV_INCLUDE_DIR \"" << header_path << "\"\n"
+               << "        HINTS ${SIMRV_DIR}/include $ENV{SIMRV_DIR}/include\n"
+               << "              ${CMAKE_CURRENT_SOURCE_DIR}/../../../include\n"
+               << "        PATH_SUFFIXES include\n"
+               << "    )\n"
+               << "    if(SIMRV_INCLUDE_DIR)\n"
+               << "        target_include_directories(" << target_name
+               << " PRIVATE ${SIMRV_INCLUDE_DIR})\n"
+               << "    else()\n"
+               << "        message(FATAL_ERROR\n"
+               << "            \"SimRV headers not found. Install simrv-devel or pass "
+                  "-DSIMRV_DIR=<path>.\")\n"
+               << "    endif()\n"
+               << "endif()\n\n"
+               << "set_target_properties(" << target_name << " PROPERTIES\n"
+               << "    PREFIX \"lib\"\n"
+               << "    OUTPUT_NAME \"" << target_name << "\"\n"
+               << ")\n";
+}
+
+void print_next_steps(std::string_view out_path, std::string_view target_name,
+                      std::string_view run_hint) {
+    std::println(
+        "\nNext steps:\n"
+        "  1. Build:  cmake -S {0} -B {0}/build && cmake --build {0}/build\n"
+        "  2. Verify: SIMRV_EXTENSION_PATH={0}/build simrv-tools extensions list\n"
+        "  3. Run:    {1}\n"
+        "  (Built library: {0}/build/lib{2}.so)",
+        out_path, run_hint, target_name);
+}
+
+auto ensure_output_dir(std::string_view out_path) -> bool {
+    std::error_code ec;
+    fs::create_directories(out_path, ec);
+    if (ec) {
+        simrv::log::error("Failed to create directory {}: {}", out_path, ec.message());
+        return false;
+    }
+    return true;
+}
+
+auto write_single_c_file(std::string_view out_path, const std::string& content,
+                         std::string_view label) -> bool {
+    std::ofstream ofs{std::string(out_path)};
+    if (!ofs.is_open()) {
+        simrv::log::error("Failed to open output file: {}", out_path);
+        return false;
+    }
+    ofs << content;
+    std::println("Generated {} C source at {}", label, out_path);
+    return true;
+}
+
+auto scaffold_device_plugin_seeded(std::string_view name, std::string_view output,
+                                   const DeviceSeed& seed) -> bool {
     if (name.empty()) {
         simrv::log::error("No device plugin name specified for scaffolding.");
         return false;
     }
 
-    std::string name_str(name);
-    for (auto& ch : name_str) {
-        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
-              ch == '_'))
-            ch = '_';
-    }
-    if (name_str.empty() || (name_str.front() >= '0' && name_str.front() <= '9'))
-        name_str.insert(name_str.begin(), '_');
+    const std::string name_str = sanitize_c_identifier(name);
+    const std::string target_name = "simrv-" + name_str + "-plugin";
+    const std::string source_file = name_str + "_plugin.c";
     const std::string base_hex = std::format("0x{:x}", seed.base);
     const std::string size_hex = std::format("0x{:x}", seed.size);
     const std::string c_compatible = escape_c_string(seed.compatible);
 
-    auto generate_c_source = [&name_str, &base_hex, &size_hex, &c_compatible]() -> std::string {
+    auto generate_c_source = [&]() -> std::string {
         std::ostringstream ss;
         ss << "/**\n"
-           << " * @file " << name_str << "_plugin.c\n"
+           << " * @file " << source_file << "\n"
            << " * @brief External device plugin for " << name_str << ".\n"
            << " */\n"
            << "#include <stdint.h>\n"
@@ -153,115 +229,71 @@ static auto scaffold_device_plugin_seeded(std::string_view name, std::string_vie
         return true;
     }
 
-    std::string out_path = output.empty() ? (name_str + "_plugin") : std::string(output);
-
+    const std::string out_path = output.empty() ? (name_str + "_plugin") : std::string(output);
     if (out_path.ends_with(".c")) {
-        std::ofstream ofs(out_path);
-        if (!ofs.is_open()) {
-            simrv::log::error("Failed to open output file: {}", out_path);
-            return false;
-        }
-        ofs << generate_c_source();
-        std::println("Generated device plugin C source at {}", out_path);
-        return true;
+        return write_single_c_file(out_path, generate_c_source(), "device plugin");
     }
+    if (!ensure_output_dir(out_path)) return false;
 
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    fs::create_directories(out_path, ec);
-    if (ec) {
-        simrv::log::error("Failed to create directory {}: {}", out_path, ec.message());
-        return false;
-    }
+    const fs::path out_dir(out_path);
+    std::ofstream(out_dir / source_file) << generate_c_source();
 
-    const auto c_path = fs::path(out_path) / (name_str + "_plugin.c");
-    const auto cmake_path = fs::path(out_path) / "CMakeLists.txt";
-    const auto readme_path = fs::path(out_path) / "README.md";
-    const auto cfg_path = fs::path(out_path) / (name_str + ".cfg");
+    std::ofstream(out_dir / (name_str + ".cfg"))
+        << "# Platform configuration for " << name_str << " device plugin\n\n"
+        << "[soc]\n"
+        << "name = \"" << name_str << "_soc\"\n"
+        << "device_policy = \"allow-unlisted\"\n\n"
+        << "[memory]\n"
+        << "dram_base = 0x80000000\n"
+        << "dram_size = 0x10000000\n\n"
+        << "[plugins]\n"
+        << name_str << " = \"./build/lib" << target_name << ".so\"\n\n"
+        << "[device.custom-mmio." << name_str << "]\n"
+        << "name = \"" << name_str << "\"\n"
+        << "compatible = " << std::quoted(seed.compatible) << "\n"
+        << "base = " << base_hex << "\n"
+        << "size = " << size_hex << "\n"
+        << "irq = " << seed.irq << "\n";
 
-    std::ofstream c_file(c_path);
-    c_file << generate_c_source();
+    write_extension_cmake(out_dir / "CMakeLists.txt", target_name, source_file,
+                          "simrv/device/ExternalDevice.h");
 
-    std::ofstream cfg_file(cfg_path);
-    cfg_file << "# Platform configuration for " << name_str << " device plugin\n\n"
-             << "[soc]\n"
-             << "name = \"" << name_str << "_soc\"\n"
-             << "device_policy = \"allow-unlisted\"\n\n"
-             << "[memory]\n"
-             << "dram_base = 0x80000000\n"
-             << "dram_size = 0x10000000\n\n"
-             << "[plugins]\n"
-             << name_str << " = \"./build/libsimrv-" << name_str << "-plugin.so\"\n\n"
-             << "[device.custom-mmio." << name_str << "]\n"
-             << "name = \"" << name_str << "\"\n"
-             << "compatible = " << std::quoted(seed.compatible) << "\n"
-             << "base = " << base_hex << "\n"
-             << "size = " << size_hex << "\n"
-             << "irq = " << seed.irq << "\n";
-
-    std::ofstream cmake_file(cmake_path);
-    cmake_file << "cmake_minimum_required(VERSION 3.20)\n"
-               << "project(simrv-" << name_str << "-plugin LANGUAGES C)\n\n"
-               << "# Find SimRV development package (provided by simrv-devel) if installed\n"
-               << "find_package(SimRV 3.0 CONFIG QUIET COMPONENTS Development)\n\n"
-               << "add_library(simrv-" << name_str << "-plugin SHARED " << name_str
-               << "_plugin.c)\n\n"
-               << "if(TARGET SimRV::simrv-devel)\n"
-               << "    target_link_libraries(simrv-" << name_str
-               << "-plugin PRIVATE SimRV::simrv-devel)\n"
-               << "elseif(TARGET SimRV::devel)\n"
-               << "    target_link_libraries(simrv-" << name_str
-               << "-plugin PRIVATE SimRV::devel)\n"
-               << "else()\n"
-               << "    find_path(SIMRV_INCLUDE_DIR \"simrv/device/ExternalDevice.h\"\n"
-               << "        HINTS ${SIMRV_DIR}/include $ENV{SIMRV_DIR}/include "
-                  "${CMAKE_CURRENT_SOURCE_DIR}/../../../include\n"
-               << "        PATH_SUFFIXES include\n"
-               << "    )\n"
-               << "    if(SIMRV_INCLUDE_DIR)\n"
-               << "        target_include_directories(simrv-" << name_str
-               << "-plugin PRIVATE ${SIMRV_INCLUDE_DIR})\n"
-               << "    else()\n"
-               << "        message(STATUS\n"
-               << "            \"SimRV headers not found; using standard/local search paths.\")\n"
-               << "    endif()\n"
-               << "endif()\n\n"
-               << "set_target_properties(simrv-" << name_str << "-plugin PROPERTIES\n"
-               << "    PREFIX \"lib\"\n"
-               << "    OUTPUT_NAME \"simrv-" << name_str << "-plugin\"\n"
-               << ")\n";
-
-    std::ofstream readme_file(readme_path);
-    readme_file << "# " << name_str << " Device Plugin for SimRV\n\n"
-                << "This is a dynamically loadable MMIO device plugin for SimRV conforming to "
-                   "C ABI v2.\n\n"
-                << "## Build Requirements\n"
-                << "Header files are required at build time only:\n"
-                << "- If `simrv-devel` is installed, CMake automatically links "
-                   "`SimRV::simrv-devel`.\n"
-                << "- Otherwise, specify `-DSIMRV_DIR=<path-to-simrv>`.\n\n"
-                << "## Runtime Requirements\n"
-                << "**None!** Developed plugins have zero runtime dependency on `simrv-devel`.\n"
-                << "The compiled `.so` can be loaded by any standard `simrv` installation.\n\n"
-                << "## Building with CMake\n"
-                << "```bash\n"
-                << "mkdir build && cd build\n"
-                << "cmake ..\n"
-                << "cmake --build .\n"
-                << "```\n\n"
-                << "## Running with SimRV\n\n"
-                << "Option 1: Using the generated platform configuration:\n"
-                << "```bash\n"
-                << "simrv --cli --config " << name_str << ".cfg guest.elf\n"
-                << "```\n\n"
-                << "Option 2: Direct CLI plugin flag:\n"
-                << "```bash\n"
-                << "simrv --cli --plugin ./build/libsimrv-" << name_str << "-plugin.so guest.elf\n"
-                << "```\n";
+    std::ofstream(out_dir / "README.md")
+        << "# " << name_str << " Device Plugin for SimRV\n\n"
+        << "Dynamically loadable MMIO device extension for SimRV (C ABI v2).\n\n"
+        << "## Build Requirements\n"
+        << "Headers are required at build time only:\n"
+        << "- If `simrv-devel` is installed, CMake links `SimRV::simrv-devel` automatically.\n"
+        << "- Otherwise pass `-DSIMRV_DIR=<path-to-simrv>`.\n\n"
+        << "## Runtime Requirements\n"
+        << "**None.** Compiled extensions have no runtime dependency on `simrv-devel`.\n\n"
+        << "## Build\n"
+        << "```bash\n"
+        << "cmake -S . -B build\n"
+        << "cmake --build build\n"
+        << "```\n\n"
+        << "## Verify Discovery\n"
+        << "```bash\n"
+        << "SIMRV_EXTENSION_PATH=./build simrv-tools extensions list\n"
+        << "```\n\n"
+        << "## Run with SimRV\n\n"
+        << "Option 1: Using the generated platform config (paths resolve relative to the `.cfg`):\n"
+        << "```bash\n"
+        << "simrv --cli --config " << name_str << ".cfg -m guest.elf\n"
+        << "```\n\n"
+        << "Option 2: Direct CLI flag:\n"
+        << "```bash\n"
+        << "simrv --cli --plugin ./build/lib" << target_name << ".so -m guest.elf\n"
+        << "```\n";
 
     std::println("Generated device plugin project template in {}", out_path);
+    print_next_steps(
+        out_path, target_name,
+        std::format("simrv --cli --config {}/{}.cfg -m guest.elf", out_path, name_str));
     return true;
 }
+
+}  // namespace
 
 auto scaffold_device_plugin(std::string_view name, std::string_view output) -> bool {
     return scaffold_device_plugin_seeded(name, output, DeviceSeed{});
@@ -314,12 +346,14 @@ auto scaffold_cfu_plugin(std::string_view name, std::string_view output) -> bool
         return false;
     }
 
-    const std::string name_str(name);
+    const std::string name_str = sanitize_c_identifier(name);
+    const std::string target_name = "simrv-" + name_str + "-cfu";
+    const std::string source_file = name_str + "_plugin.c";
 
-    auto generate_c_source = [&name_str]() -> std::string {
+    auto generate_c_source = [&]() -> std::string {
         std::ostringstream ss;
         ss << "/**\n"
-           << " * @file " << name_str << "_plugin.c\n"
+           << " * @file " << source_file << "\n"
            << " * @brief Dynamic Custom Function Unit (CFU) plugin for " << name_str << ".\n"
            << " */\n"
            << "#include <stdint.h>\n"
@@ -374,118 +408,183 @@ auto scaffold_cfu_plugin(std::string_view name, std::string_view output) -> bool
         return true;
     }
 
-    std::string out_path = output.empty() ? (name_str + "_cfu") : std::string(output);
-
+    const std::string out_path = output.empty() ? (name_str + "_cfu") : std::string(output);
     if (out_path.ends_with(".c")) {
-        std::ofstream ofs(out_path);
-        if (!ofs.is_open()) {
-            simrv::log::error("Failed to open output file: {}", out_path);
-            return false;
-        }
-        ofs << generate_c_source();
-        std::println("Generated CFU plugin C source at {}", out_path);
-        return true;
+        return write_single_c_file(out_path, generate_c_source(), "CFU plugin");
     }
+    if (!ensure_output_dir(out_path)) return false;
 
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    fs::create_directories(out_path, ec);
-    if (ec) {
-        simrv::log::error("Failed to create directory {}: {}", out_path, ec.message());
+    const fs::path out_dir(out_path);
+    std::ofstream(out_dir / source_file) << generate_c_source();
+
+    std::ofstream(out_dir / (name_str + ".cfg"))
+        << "# CPU and platform configuration for " << name_str << " CFU plugin\n\n"
+        << "[cpu]\n"
+        << "preset = \"balanced\"\n\n"
+        << "[cfu]\n"
+        << "enabled = true\n"
+        << "opcode = \"custom-0\"\n"
+        << "plugin = \"./build/lib" << target_name << ".so\"\n"
+        << "default_latency = 1\n";
+
+    write_extension_cmake(out_dir / "CMakeLists.txt", target_name, source_file,
+                          "simrv/execute/ExternalCfu.h");
+
+    std::ofstream(out_dir / "README.md")
+        << "# " << name_str << " Custom Function Unit (CFU) Plugin for SimRV\n\n"
+        << "Dynamically loadable CFU accelerator extension for SimRV (versioned C ABI).\n\n"
+        << "## Build Requirements\n"
+        << "Headers are required at build time only:\n"
+        << "- If `simrv-devel` is installed, CMake links `SimRV::simrv-devel` automatically.\n"
+        << "- Otherwise pass `-DSIMRV_DIR=<path-to-simrv>`.\n\n"
+        << "## Runtime Requirements\n"
+        << "**None.** Compiled extensions have no runtime dependency on `simrv-devel`.\n\n"
+        << "## Build\n"
+        << "```bash\n"
+        << "cmake -S . -B build\n"
+        << "cmake --build build\n"
+        << "```\n\n"
+        << "## Verify Discovery\n"
+        << "```bash\n"
+        << "SIMRV_EXTENSION_PATH=./build simrv-tools extensions list\n"
+        << "```\n\n"
+        << "## Run with SimRV\n\n"
+        << "Option 1: Using the generated platform config (paths resolve relative to the `.cfg`):\n"
+        << "```bash\n"
+        << "simrv --cli --config " << name_str << ".cfg -m guest.elf\n"
+        << "```\n\n"
+        << "Option 2: Direct CLI flag:\n"
+        << "```bash\n"
+        << "simrv --cli --cfu-plugin ./build/lib" << target_name << ".so -m guest.elf\n"
+        << "```\n";
+
+    std::println("Generated CFU plugin project template in {}", out_path);
+    print_next_steps(out_path, target_name,
+                     std::format("simrv --cli --cfu-plugin {}/build/lib{}.so -m guest.elf",
+                                 out_path, target_name));
+    return true;
+}
+
+auto scaffold_parity_plugin(std::string_view name, std::string_view output) -> bool {
+    if (name.empty()) {
+        simrv::log::error("No RTL parity plugin name specified for scaffolding.");
         return false;
     }
 
-    const auto c_path = fs::path(out_path) / (name_str + "_plugin.c");
-    const auto cmake_path = fs::path(out_path) / "CMakeLists.txt";
-    const auto readme_path = fs::path(out_path) / "README.md";
-    const auto cfg_path = fs::path(out_path) / (name_str + ".cfg");
+    const std::string name_str = sanitize_c_identifier(name);
+    const std::string target_name = "simrv-" + name_str + "-parity";
+    const std::string source_file = name_str + "_parity_plugin.c";
 
-    std::ofstream c_file(c_path);
-    c_file << generate_c_source();
+    auto generate_c_source = [&]() -> std::string {
+        std::ostringstream ss;
+        ss << "/**\n"
+           << " * @file " << source_file << "\n"
+           << " * @brief RTL parity reference target plugin for " << name_str << ".\n"
+           << " */\n"
+           << "#include <stdio.h>\n"
+           << "#include \"simrv/rtl/ParityPlugin.h\"\n\n"
+           << "static int " << name_str << "_prepare(const SimRvRtlContext* ctx) {\n"
+           << "    if (ctx == NULL) return 1;\n"
+           << "    /* Build or prepare reference simulator artifacts here. */\n"
+           << "    return 0;\n"
+           << "}\n\n"
+           << "static int " << name_str
+           << "_run_benchmark(const SimRvRtlContext* ctx, const char* bench_name,\n"
+           << "                                    const char* elf_path, SimRvParityResult* out) "
+              "{\n"
+           << "    if (ctx == NULL || bench_name == NULL || elf_path == NULL || out == NULL) {\n"
+           << "        return 1;\n"
+           << "    }\n"
+           << "    out->benchmark_name = bench_name;\n"
+           << "    out->rtl_cycles = 0;\n"
+           << "    out->rtl_instructions = 0;\n"
+           << "    out->simrv_cycles = 0;\n"
+           << "    out->simrv_instructions = 0;\n"
+           << "    out->matched = 0;\n"
+           << "    out->divergence_cycle = 0;\n"
+           << "    snprintf(out->error_message, sizeof(out->error_message),\n"
+           << "             \"not implemented: run reference target for %s\", elf_path);\n"
+           << "    return 1;\n"
+           << "}\n\n"
+           << "static void " << name_str << "_cleanup(const SimRvRtlContext* ctx) {\n"
+           << "    (void)ctx;\n"
+           << "}\n\n"
+           << "static const SimRvRtlTarget kTarget = {\n"
+           << "    .abi_version = SIMRV_RTL_PLUGIN_ABI_VERSION,\n"
+           << "    .struct_size = sizeof(SimRvRtlTarget),\n"
+           << "    .name = \"" << name_str << "\",\n"
+           << "    .description = \"RTL parity reference target for " << name_str << "\",\n"
+           << "    .prepare = " << name_str << "_prepare,\n"
+           << "    .run_benchmark = " << name_str << "_run_benchmark,\n"
+           << "    .cleanup = " << name_str << "_cleanup,\n"
+           << "};\n\n"
+           << "const SimRvRtlTarget* simrv_rtl_plugin_init(void) {\n"
+           << "    return &kTarget;\n"
+           << "}\n";
+        return ss.str();
+    };
 
-    std::ofstream cfg_file(cfg_path);
-    cfg_file << "# CPU and platform configuration for " << name_str << " CFU plugin\n\n"
-             << "[cpu]\n"
-             << "preset = \"balanced\"\n\n"
-             << "[cfu]\n"
-             << "enabled = true\n"
-             << "opcode = \"custom-0\"\n"
-             << "plugin = \"./build/libsimrv-" << name_str << "-cfu.so\"\n"
-             << "default_latency = 1\n";
+    if (output == "-") {
+        std::cout << generate_c_source();
+        return true;
+    }
 
-    std::ofstream cmake_file(cmake_path);
-    cmake_file << "cmake_minimum_required(VERSION 3.20)\n"
-               << "project(simrv-" << name_str << "-cfu LANGUAGES C)\n\n"
-               << "# Find SimRV development package (provided by simrv-devel) if installed\n"
-               << "find_package(SimRV 3.0 CONFIG QUIET COMPONENTS Development)\n\n"
-               << "add_library(simrv-" << name_str << "-cfu SHARED " << name_str << "_plugin.c)\n\n"
-               << "if(TARGET SimRV::simrv-devel)\n"
-               << "    target_link_libraries(simrv-" << name_str
-               << "-cfu PRIVATE SimRV::simrv-devel)\n"
-               << "elseif(TARGET SimRV::devel)\n"
-               << "    target_link_libraries(simrv-" << name_str << "-cfu PRIVATE SimRV::devel)\n"
-               << "else()\n"
-               << "    find_path(SIMRV_INCLUDE_DIR \"simrv/execute/ExternalCfu.h\"\n"
-               << "        HINTS ${SIMRV_DIR}/include $ENV{SIMRV_DIR}/include "
-                  "${CMAKE_CURRENT_SOURCE_DIR}/../../../include\n"
-               << "        PATH_SUFFIXES include\n"
-               << "    )\n"
-               << "    if(SIMRV_INCLUDE_DIR)\n"
-               << "        target_include_directories(simrv-" << name_str
-               << "-cfu PRIVATE ${SIMRV_INCLUDE_DIR})\n"
-               << "    else()\n"
-               << "        message(STATUS\n"
-               << "            \"SimRV headers not found; proceeding with standard C build.\")\n"
-               << "    endif()\n"
-               << "endif()\n\n"
-               << "set_target_properties(simrv-" << name_str << "-cfu PROPERTIES\n"
-               << "    PREFIX \"lib\"\n"
-               << "    OUTPUT_NAME \"simrv-" << name_str << "-cfu\"\n"
-               << ")\n";
+    const std::string out_path = output.empty() ? (name_str + "_parity") : std::string(output);
+    if (out_path.ends_with(".c")) {
+        return write_single_c_file(out_path, generate_c_source(), "RTL parity plugin");
+    }
+    if (!ensure_output_dir(out_path)) return false;
 
-    std::ofstream readme_file(readme_path);
-    readme_file << "# " << name_str << " Custom Function Unit (CFU) Plugin for SimRV\n\n"
-                << "This is a dynamic Custom Function Unit (CFU) accelerator plugin for SimRV.\n"
-                << "It implements the versioned SimRV CFU C ABI.\n\n"
-                << "## Build Requirements\n"
-                << "Header files are required at build time only:\n"
-                << "- If `simrv-devel` is installed, CMake automatically links "
-                   "`SimRV::simrv-devel`.\n"
-                << "- Otherwise, specify `-DSIMRV_DIR=<path-to-simrv>`.\n"
-                << "- The public CFU ABI header comes from the SimRV development package.\n\n"
-                << "## Runtime Requirements\n"
-                << "**None!** Developed plugins have zero runtime dependency on `simrv-devel`.\n"
-                << "The compiled `.so` can be loaded by any standard `simrv` installation.\n\n"
-                << "## Building\n"
-                << "```bash\n"
-                << "mkdir build && cd build\n"
-                << "cmake ..\n"
-                << "cmake --build .\n"
-                << "```\n\n"
-                << "## Running with SimRV\n\n"
-                << "Option 1: Using the generated platform configuration:\n"
-                << "```bash\n"
-                << "simrv --cli --config " << name_str << ".cfg guest.elf\n"
-                << "```\n\n"
-                << "Option 2: Direct CLI CFU flag:\n"
-                << "```bash\n"
-                << "simrv --cli --cfu ./build/libsimrv-" << name_str << "-cfu.so guest.elf\n"
-                << "```\n";
+    const fs::path out_dir(out_path);
+    std::ofstream(out_dir / source_file) << generate_c_source();
 
-    std::println("Generated CFU plugin project template in {}", out_path);
+    write_extension_cmake(out_dir / "CMakeLists.txt", target_name, source_file,
+                          "simrv/rtl/ParityPlugin.h");
+
+    std::ofstream(out_dir / "README.md")
+        << "# " << name_str << " RTL Parity Target Plugin for SimRV\n\n"
+        << "Dynamically loadable RTL parity adapter plugin implementing `SimRvRtlTarget` "
+           "(ABI v1).\n\n"
+        << "## Build\n"
+        << "```bash\n"
+        << "cmake -S . -B build\n"
+        << "cmake --build build\n"
+        << "```\n\n"
+        << "## Verify Discovery\n"
+        << "```bash\n"
+        << "SIMRV_EXTENSION_PATH=./build simrv-tools extensions list\n"
+        << "```\n\n"
+        << "## Run with SimRV\n"
+        << "```bash\n"
+        << "simrv-parity --plugin ./build/lib" << target_name << ".so --list-targets\n"
+        << "simrv-parity --plugin ./build/lib" << target_name << ".so " << name_str
+        << " --config ./my-platform.cfg --work-dir ./parity-work\n"
+        << "```\n";
+
+    std::println("Generated RTL parity plugin project template in {}", out_path);
+    print_next_steps(out_path, target_name,
+                     std::format("simrv-parity --plugin {}/build/lib{}.so --list-targets", out_path,
+                                 target_name));
     return true;
 }
 
 auto scaffold_cpu_model(std::string_view preset_name, std::string_view output) -> bool {
-    std::string target = preset_name.empty() ? "balanced" : std::string(preset_name);
+    const std::string target = preset_name.empty() ? "balanced" : std::string(preset_name);
     simrv::pipeline::CpuModelConfig cfg{};
 
     if (auto resolved = simrv::core::resolve_cpu_model_path(target)) {
-        (void)simrv::core::load_cpu_config(*resolved, cfg);
+        if (!simrv::core::load_cpu_config(*resolved, cfg)) {
+            simrv::log::error("Failed to load CPU model '{}'", *resolved);
+            return false;
+        }
     } else if (auto p = simrv::pipeline::parse_cpu_model_preset(target)) {
         cfg = simrv::pipeline::make_cpu_model_preset(*p);
     } else {
-        cfg = simrv::pipeline::make_cpu_model_preset(simrv::pipeline::CpuModelPreset::Balanced);
+        simrv::log::error(
+            "Unknown CPU model preset '{}'. Valid presets: tiny, balanced, performance, custom "
+            "(or pass a path to an existing .cfg file).",
+            target);
+        return false;
     }
 
     if (!output.empty() && output != "-") {
@@ -495,6 +594,7 @@ auto scaffold_cpu_model(std::string_view preset_name, std::string_view output) -
             return false;
         }
         std::println("Wrote CPU model configuration to {}", out_path);
+        std::println("Next step: simrv --cli --ca --config {} -m guest.elf", out_path);
     } else {
         simrv::core::serialize_cpu_config(cfg, std::cout, target);
     }

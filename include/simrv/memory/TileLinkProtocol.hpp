@@ -23,6 +23,51 @@ using CacheSetIndex = uint32_t;
 using CacheOffset = uint32_t;
 using CoherenceSharersMask = uint64_t;
 
+enum class CacheTagKind : uint8_t { Physical = 0, Virtual = 1 };
+enum class CacheIndexingMode : uint8_t { Pipt = 0, Vipt = 1, Vivt = 2 };
+
+/**
+ * @brief Tagged cache line key distinguishing physical (PIPT/VIPT) from virtual (VIVT) tags.
+ *
+ * A virtual tag never compares equal to a physical tag, preventing accidental address-domain
+ * aliasing while keeping CacheTag == PhysAddr for physical-only callers (L2/L3).
+ */
+struct CacheLineTag {
+    simrv::xlen::Word raw{0};
+    CacheTagKind kind{CacheTagKind::Physical};
+
+    [[nodiscard]] static constexpr auto from_phys(simrv::xlen::PhysAddr addr) noexcept
+        -> CacheLineTag {
+        return CacheLineTag{.raw = addr.raw(), .kind = CacheTagKind::Physical};
+    }
+    [[nodiscard]] static constexpr auto from_virt(simrv::xlen::VirtAddr addr) noexcept
+        -> CacheLineTag {
+        return CacheLineTag{.raw = addr.raw(), .kind = CacheTagKind::Virtual};
+    }
+    [[nodiscard]] static constexpr auto invalid(CacheTagKind kind = CacheTagKind::Physical) noexcept
+        -> CacheLineTag {
+        return CacheLineTag{.raw = ~simrv::xlen::Word{0}, .kind = kind};
+    }
+
+    [[nodiscard]] constexpr auto is_virtual() const noexcept -> bool {
+        return kind == CacheTagKind::Virtual;
+    }
+    [[nodiscard]] constexpr auto is_physical() const noexcept -> bool {
+        return kind == CacheTagKind::Physical;
+    }
+    [[nodiscard]] constexpr auto is_invalid() const noexcept -> bool {
+        return raw == ~simrv::xlen::Word{0};
+    }
+    [[nodiscard]] constexpr auto as_phys() const noexcept -> simrv::xlen::PhysAddr {
+        return simrv::xlen::PhysAddr{raw};
+    }
+    [[nodiscard]] constexpr auto as_virt() const noexcept -> simrv::xlen::VirtAddr {
+        return simrv::xlen::VirtAddr{raw};
+    }
+
+    constexpr auto operator==(const CacheLineTag&) const noexcept -> bool = default;
+};
+
 inline constexpr uint8_t kTlBeatBytes = 8;
 inline constexpr uint8_t kTlBeatSize = 3;
 inline constexpr uint8_t kTlBlockBytes = 64;

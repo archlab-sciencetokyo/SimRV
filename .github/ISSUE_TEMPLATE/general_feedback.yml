@@ -1,6 +1,7 @@
 name: General feedback
 description: Ask a question or share your experience using SimRV
 title: "[feedback]: "
+labels: ["type:feedback"]
 body:
   - type: textarea
     attributes:

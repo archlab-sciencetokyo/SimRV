@@ -57,10 +57,11 @@ void CPU::execute_core(Machine& machine) {
     if (isa::is_vector_op(ctx.op_id)) {
         ctx.tkn = false;
         execute::ExecuteUnit::execute_vector(*this, machine, ctx.op_id, ctx.ir);
-        // VS dirty tracking may be imprecise. Conservatively mark it Dirty
-        // after dispatch because vector instructions can update registers,
-        // vl/vtype/vstart/vxsat, or partial state before a restartable fault.
-        state_.mark_extension_dirty(MstatusBit::Vs);
+        // VS dirty tracking may be imprecise when execution completes, but must not
+        // mark VS dirty while waiting on the interconnect or on a synchronous fault.
+        if (!ctx.pending_exception.has_value() && !ca_state.waiting_for_interconnect) {
+            state_.mark_extension_dirty(MstatusBit::Vs);
+        }
         return;
     }
 

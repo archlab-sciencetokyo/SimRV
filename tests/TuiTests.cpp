@@ -2481,7 +2481,7 @@ void test_instruction_explainer_is_side_effect_free() {
     expect(cpu.tlb.inst_r_lru == before_tlb_lru, "explainer preserves TLB replacement state");
 
     // Microarchitectural claims are shown only when cycle telemetry is available.
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleObservable;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     pane.set_paused(true);
     pane.set_page(simrv::tui::TuiRegPage::EXPLAIN);
     pane.set_visible_rows(80);
@@ -2574,7 +2574,7 @@ void test_inspector_panels_traits_and_scoreboard() {
     cpu.reset();
 
     // 1. Project authoritative pipeline slots into the sampled TUI scoreboard.
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     cpu.ca_pipeline.execute->valid = true;
     cpu.ca_pipeline.execute->writes_int = true;
     cpu.ca_pipeline.execute->wb_dest = static_cast<simrv::xlen::RegId>(1);
@@ -2608,7 +2608,7 @@ void test_inspector_panels_traits_and_scoreboard() {
                hazard_row_entry.contains("EX"),
            "hazard pane renders active in-flight reservation item");
 
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.publish_tui_execution_snapshot_for_testing();
     pane.refresh_execution_snapshot();
     pane.set_page(simrv::tui::TuiRegPage::GPR);
@@ -2620,7 +2620,7 @@ void test_inspector_panels_traits_and_scoreboard() {
     smp_machine.add_hart_for_testing(std::make_unique<simrv::core::CPU>());
     std::vector<simrv::xlen::Byte> smp_ram(1024 * 1024, simrv::xlen::Byte{0});
     smp_machine.set_ram_for_testing(smp_ram.data(), smp_ram.size());
-    smp_machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    smp_machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     auto& secondary = smp_machine.hart(1);
     secondary.ca_pipeline.writeback->valid = true;
     secondary.ca_pipeline.writeback->writes_fp = true;
@@ -3128,8 +3128,8 @@ void test_responsive_labels_and_header() {
 
     // 1. On standard 80-column terminal, header line fits within inner_w (78)
     std::string const header_80 = strip_ansi(bar.render_row(0, 80));
-    expect(header_80.find("STEP") != std::string::npos,
-           "speed badge displays STEP when paused in compact 80-col mode");
+    expect(header_80.find("0.00 IPS") != std::string::npos,
+           "speed badge displays the current instruction rate when paused");
     expect(header_80.find("PAUSED  [PAUSED]") == std::string::npos,
            "no duplicate PAUSED badges in header");
 
@@ -3146,12 +3146,22 @@ void test_responsive_labels_and_header() {
         line_start = next_newline + 1;
     }
 
-    // 2. On wide 130-column terminal, full metrics and MAX speed format
+    // 2. On wide 130-column terminal, full metrics and throughput format
     std::string const header_130 = strip_ansi(bar.render_row(0, 130));
-    expect(header_130.find("MAX") != std::string::npos,
-           "wide header displays MAX speed badge when paused");
+    expect(header_130.find("0.00 IPS") != std::string::npos,
+           "wide header displays the current instruction rate when paused");
     expect(header_130.find("Instructions") != std::string::npos,
            "wide header displays full Instructions label");
+
+    bar.update_throughput(12'345, 0, 0.0);
+    expect(strip_ansi(bar.render_row(0, 130)).find("12.35 KIPS") != std::string::npos,
+           "speed badge scales instruction throughput to KIPS");
+    bar.update_throughput(12'345'678, 0, 0.0);
+    expect(strip_ansi(bar.render_row(0, 130)).find("12.35 MIPS") != std::string::npos,
+           "speed badge scales instruction throughput to MIPS");
+    bar.update_throughput(12'345'678'901, 0, 0.0);
+    expect(strip_ansi(bar.render_row(0, 130)).find("12.35 GIPS") != std::string::npos,
+           "speed badge scales instruction throughput to GIPS");
 
     // 3. Cache Set Occupancy Map dynamic wrapping
     simrv::tui::InspectorPane pane(machine);
@@ -3376,7 +3386,7 @@ void test_multi_column_workbench_tools_and_swapping() {
 
     // 2. Tui workbench slot swapping and movement
     simrv::core::Machine machine;
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleObservable;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     simrv::tui::Tui tui(machine);
     simrv::tui::TuiTestAccess::init_panes(tui, machine);
     simrv::tui::TuiTestAccess::set_cached_term_width(tui, 120);

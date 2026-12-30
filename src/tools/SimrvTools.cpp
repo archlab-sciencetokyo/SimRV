@@ -1,7 +1,10 @@
 #include <charconv>
+#include <filesystem>
 #include <print>
 #include <string_view>
 
+#include "simrv/core/BuildInfo.hpp"
+#include "simrv/util/ExtensionPaths.hpp"
 #include "simrv/util/MissionTools.hpp"
 #include "simrv/util/Scaffolding.hpp"
 #include "simrv/util/ShellCompletion.hpp"
@@ -17,9 +20,12 @@ void usage() {
         "  scaffold device NAME [DIR|FILE]\n"
         "  scaffold device --from-dtb <board.dtb> [DIR]\n"
         "  scaffold cfu NAME [DIR|FILE]\n"
+        "  scaffold parity NAME [DIR|FILE]\n"
+        "  extensions list\n"
         "  mission check <file.mission> | create <file.mission>\n"
         "  disk create <output.img> --kernel <BOOTRISCV64.EFI> [--rootfs FILE] [--size-mb MiB]\n"
         "  completion [bash|zsh|fish]");
+    std::println("  simrv-tools --version");
 }
 
 auto scaffold(int argc, char** argv) -> int {
@@ -61,8 +67,42 @@ auto scaffold(int argc, char** argv) -> int {
         const auto output = argc == 5 ? std::string_view(argv[4]) : std::string_view{};
         return simrv::util::scaffold_cfu_plugin(argv[3], output) ? 0 : 1;
     }
+    if (kind == "parity") {
+        if (argc < 4 || argc > 5) {
+            usage();
+            return 2;
+        }
+        const auto output = argc == 5 ? std::string_view(argv[4]) : std::string_view{};
+        return simrv::util::scaffold_parity_plugin(argv[3], output) ? 0 : 1;
+    }
     usage();
     return 2;
+}
+
+auto extensions(int argc, char** argv) -> int {
+    const std::string_view sub = argc > 2 ? std::string_view(argv[2]) : std::string_view("list");
+    if (sub != "list" || argc > 3) {
+        usage();
+        return 2;
+    }
+    const auto dirs = simrv::util::extension_search_dirs();
+    std::println("Extension search paths (in priority order):");
+    std::error_code ec;
+    for (const auto& dir : dirs) {
+        const bool exists =
+            std::filesystem::exists(dir, ec) && std::filesystem::is_directory(dir, ec);
+        std::println("  - {}{}", dir.string(), exists ? "" : " (missing)");
+    }
+    const auto found = simrv::util::list_available_extensions();
+    std::println("\nDiscovered extensions ({}):", found.size());
+    for (const auto& ext : found) {
+        std::println("  - {} -> {}", ext.name, ext.path.string());
+    }
+    if (found.empty()) {
+        std::println(
+            "  (none found; set SIMRV_EXTENSION_PATH or build one with 'simrv-tools scaffold')");
+    }
+    return 0;
 }
 
 auto disk(int argc, char** argv) -> int {
@@ -101,6 +141,10 @@ auto disk(int argc, char** argv) -> int {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "--version") {
+        std::println("simrv-tools {}", simrv::buildinfo::kVersion);
+        return 0;
+    }
     if (argc == 2 && (std::string_view(argv[1]) == "--help" || std::string_view(argv[1]) == "-h")) {
         usage();
         return 0;
@@ -111,6 +155,7 @@ int main(int argc, char** argv) {
     }
     const std::string_view command(argv[1]);
     if (command == "scaffold") return scaffold(argc, argv);
+    if (command == "extensions") return extensions(argc, argv);
     if (command == "mission") {
         if (argc != 4) {
             usage();

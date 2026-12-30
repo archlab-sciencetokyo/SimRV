@@ -6,10 +6,12 @@
 
 #include <dlfcn.h>
 
+#include <format>
 #include <utility>
 
 #include "simrv/core/Logger.hpp"
 #include "simrv/device/ExternalDevicePlugin.hpp"
+#include "simrv/util/ExtensionPaths.hpp"
 
 namespace simrv::execute {
 
@@ -45,7 +47,7 @@ auto CfuUnit::operator=(CfuUnit&& other) noexcept -> CfuUnit& {
     return *this;
 }
 
-auto CfuUnit::load_plugin(std::string_view path) -> bool {
+auto CfuUnit::load_plugin(std::string_view path, const std::filesystem::path& config_dir) -> bool {
     if (plugin_handle_ != nullptr) {
         dlclose(plugin_handle_);
         plugin_handle_ = nullptr;
@@ -55,10 +57,13 @@ auto CfuUnit::load_plugin(std::string_view path) -> bool {
         plugin_path_.clear();
     }
 
-    std::string path_str(path);
-    if (auto resolved = simrv::device::resolve_device_plugin_path(path)) {
-        path_str = *resolved;
+    const auto search =
+        simrv::util::resolve_extension_path(path, simrv::util::ExtensionKind::Cfu, config_dir);
+    if (!search.resolved_path) {
+        simrv::log::error("{}", simrv::util::format_extension_not_found(path, search));
+        return false;
     }
+    std::string path_str = *search.resolved_path;
     void* handle = dlopen(path_str.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (handle == nullptr) {
         simrv::log::error("Failed to load CFU plugin '{}': {}", path, dlerror());
@@ -169,16 +174,9 @@ auto CfuUnit::query_latency(uint32_t funct7, uint32_t funct3) const -> simrv::xl
             uint32_t lat = plugin_->query_latency(funct7, funct3);
             return lat > 0 ? lat : 1;
         }
-        if (plugin_->api_version >= SIMRV_CFU_PLUGIN_API_VERSION && plugin_->execute64 != nullptr) {
-            uint32_t latency = 1;
-            plugin_->execute64(funct7, funct3, 0, 0, &latency);
-            return latency > 0 ? latency : 1;
-        }
-        if (plugin_->execute != nullptr) {
-            uint32_t latency = 1;
-            plugin_->execute(funct7, funct3, 0, 0, &latency);
-            return latency > 0 ? latency : 1;
-        }
+        // Never invoke execute()/execute64() here: querying latency must not mutate stateful
+        // plugins. Return the last observed execution latency (initialized to default_latency_).
+        return last_latency_ > 0 ? last_latency_ : default_latency_;
     }
     return default_latency_;
 }

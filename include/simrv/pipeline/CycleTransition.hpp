@@ -37,6 +37,7 @@ struct InstructionPrefetchState {
 
 struct DataTransferState {
     simrv::xlen::PhysAddr address{};
+    simrv::xlen::VirtAddr v_address{};
     simrv::memory::TlSourceId source = 0;
     bool active = false;
     bool is_write = false;

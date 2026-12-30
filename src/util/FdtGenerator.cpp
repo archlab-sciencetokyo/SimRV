@@ -523,10 +523,17 @@ auto generate_platform_fdt(const core::MachineConfig& config,
     fdt.property_empty("ranges");
 
     const auto* plic = find_device(core::SoCDeviceKind::Plic);
-    const auto add_irq = [&fdt, plic](const core::SoCDeviceConfig& device) {
-        if (plic != nullptr && device.irq != 0) {
+    const auto* aplic = find_device(core::SoCDeviceKind::Aplic);
+    const auto* imsic = find_device(core::SoCDeviceKind::Imsic);
+    const bool use_aplic_irqs = (plic == nullptr && aplic != nullptr);
+    const auto add_irq = [&fdt, plic, use_aplic_irqs](const core::SoCDeviceConfig& device) {
+        if (device.irq == 0) return;
+        if (plic != nullptr) {
             fdt.property_phandle("interrupt-parent", 1U);
             fdt.property_u32("interrupts", device.irq);
+        } else if (use_aplic_irqs) {
+            fdt.property_phandle("interrupt-parent", 13U);
+            fdt.property_array_u32("interrupts", {device.irq, 4U});
         }
     };
     if (uart != nullptr) {
@@ -610,6 +617,78 @@ auto generate_platform_fdt(const core::MachineConfig& config,
         fdt.end_node();
     }
 
+    // AIA IMSIC (M-mode and S-mode)
+    if (imsic != nullptr) {
+        const auto default_imsic = core::soc_device_default(core::SoCDeviceKind::Imsic);
+        const auto* imsic_s_region = imsic->find_region("supervisor");
+        if (imsic_s_region == nullptr) imsic_s_region = default_imsic.find_region("supervisor");
+
+        auto emit_imsic = [&](std::string_view node_name, uint64_t base, uint64_t size,
+                              uint32_t phandle, uint32_t irq_num) {
+            fdt.begin_node(std::format("{}@{:x}", node_name, base));
+            fdt.property_string("compatible", "riscv,imsics");
+            fdt.property_reg("reg", base, size);
+            fdt.property_u32("#interrupt-cells", 0);
+            fdt.property_empty("interrupt-controller");
+            fdt.property_empty("msi-controller");
+            fdt.property_u32("#msi-cells", 0);
+            fdt.property_u32("riscv,num-ids", 63U);
+            fdt.property_phandle("phandle", phandle);
+            std::vector<FdtCell> irqs;
+            for (uint32_t hart = 0; hart < num_harts; ++hart) {
+                irqs.push_back(100U + hart);
+                irqs.push_back(irq_num);
+            }
+            fdt.property_array_u32("interrupts-extended", irqs);
+            fdt.end_node();
+        };
+
+        emit_imsic("imsics", static_cast<uint64_t>(imsic->base.raw()), imsic->size, 10U, 11U);
+        if (imsic_s_region != nullptr) {
+            emit_imsic("imsics", static_cast<uint64_t>(imsic_s_region->base.raw()),
+                       imsic_s_region->size, 11U, 9U);
+        }
+    }
+
+    // AIA APLIC (M-mode and S-mode)
+    if (aplic != nullptr) {
+        const auto default_aplic = core::soc_device_default(core::SoCDeviceKind::Aplic);
+        const auto* aplic_s_region = aplic->find_region("supervisor");
+        if (aplic_s_region == nullptr) aplic_s_region = default_aplic.find_region("supervisor");
+
+        auto emit_aplic = [&](uint64_t base, uint64_t size, uint32_t phandle,
+                              uint32_t imsic_phandle, uint32_t direct_irq, bool is_m_domain) {
+            fdt.begin_node(std::format("aplic@{:x}", base));
+            fdt.property_string("compatible", "riscv,aplic");
+            fdt.property_reg("reg", base, size);
+            fdt.property_u32("#interrupt-cells", 2);
+            fdt.property_empty("interrupt-controller");
+            fdt.property_u32("riscv,num-sources", 63U);
+            fdt.property_phandle("phandle", phandle);
+            if (imsic != nullptr) {
+                fdt.property_phandle("msi-parent", imsic_phandle);
+            } else {
+                std::vector<FdtCell> irqs;
+                for (uint32_t hart = 0; hart < num_harts; ++hart) {
+                    irqs.push_back(100U + hart);
+                    irqs.push_back(direct_irq);
+                }
+                fdt.property_array_u32("interrupts-extended", irqs);
+            }
+            if (is_m_domain && aplic_s_region != nullptr) {
+                fdt.property_phandle("riscv,children", 13U);
+                fdt.property_array_u32("riscv,delegate", {13U, 1U, 63U});
+            }
+            fdt.end_node();
+        };
+
+        emit_aplic(static_cast<uint64_t>(aplic->base.raw()), aplic->size, 12U, 10U, 11U, true);
+        if (aplic_s_region != nullptr) {
+            emit_aplic(static_cast<uint64_t>(aplic_s_region->base.raw()), aplic_s_region->size, 13U,
+                       11U, 9U, false);
+        }
+    }
+
     const auto* pflash = find_device(core::SoCDeviceKind::PFlash);
     const bool pflash_enabled = config.files.uefi_enabled || pflash != nullptr;
     if (is_pcie && pflash_enabled) {
@@ -653,13 +732,17 @@ auto generate_platform_fdt(const core::MachineConfig& config,
             static_cast<FdtCell>(pcie.mmio_size),
         };
         fdt.property_array_u32("ranges", pci_ranges);
-        if (plic != nullptr) {
+        if (imsic != nullptr) {
+            fdt.property_phandle("msi-parent", 11U);
+        }
+        if (plic != nullptr || use_aplic_irqs) {
             static constexpr core::SoCDeviceKind kPciKinds[] = {
                 core::SoCDeviceKind::VirtioMmioBlock, core::SoCDeviceKind::VirtioMmioConsole,
                 core::SoCDeviceKind::VirtioMmioRng,   core::SoCDeviceKind::VirtioMmioGpu,
                 core::SoCDeviceKind::VirtioMmioInput, core::SoCDeviceKind::VirtioMmioSound,
                 core::SoCDeviceKind::VirtioMmioNet,   core::SoCDeviceKind::VirtioMmioFs,
             };
+            const FdtCell irq_parent = (plic != nullptr) ? 1U : 13U;
             std::vector<FdtCell> interrupt_map;
             for (const auto kind : kPciKinds) {
                 const auto* endpoint = find_device(kind);
@@ -668,11 +751,18 @@ auto generate_platform_fdt(const core::MachineConfig& config,
                     (static_cast<FdtCell>(endpoint->pci_bus.value_or(0)) << 16U) |
                     (static_cast<FdtCell>(endpoint->pci_slot.value_or(0)) << 11U) |
                     (static_cast<FdtCell>(endpoint->pci_function.value_or(0)) << 8U);
-                interrupt_map.insert(interrupt_map.end(),
-                                     {bdf, 0, 0, 1, 1, endpoint->pci_intx_source.value_or(0)});
+                if (plic != nullptr) {
+                    interrupt_map.insert(
+                        interrupt_map.end(),
+                        {bdf, 0, 0, 1, irq_parent, endpoint->pci_intx_source.value_or(0)});
+                } else {
+                    interrupt_map.insert(
+                        interrupt_map.end(),
+                        {bdf, 0, 0, 1, irq_parent, endpoint->pci_intx_source.value_or(0), 4U});
+                }
             }
             if (!interrupt_map.empty()) {
-                fdt.property_phandle("interrupt-parent", 1U);
+                fdt.property_phandle("interrupt-parent", irq_parent);
                 fdt.property_array_u32("interrupt-map-mask", {0x00ffff00U, 0, 0, 0x7U});
                 fdt.property_array_u32("interrupt-map", interrupt_map);
             }

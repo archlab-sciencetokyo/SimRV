@@ -10,6 +10,7 @@ simrv_add_component(simrv-platform
   RingBufferEthernetMmio.cpp
   ExternalDevicePlugin.cpp
   DummyMmio.cpp
+  SimpleFramebufferMmio.cpp
   DmaController.cpp
   pflash/PFlash.cpp
   pci/PciDevice.cpp

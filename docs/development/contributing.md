@@ -135,3 +135,7 @@ ctest --test-dir build/rv32-release --output-on-failure -L gate
 # Release metadata conformance
 python3 scripts/release_check.py --binary build/rv64-release/SimRV
 ```
+
+Pull-request CI validates release builds across Linux and macOS host architectures. Linux package
+jobs also check installation and removal. Publishing a GitHub release is reserved for version-tag
+builds.

@@ -5,6 +5,37 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [v3.1.0-beta.1] — 2026-12-26
+
+- Add PIPT, VIPT, and VIVT L1 cache indexing/tagging configuration (`indexing = "pipt"|"vipt"|"vivt"`) with strongly typed `CacheLineTag` / `CacheTagKind` and `PhysAddr physical_line` metadata, zero-allocation VIPT synonym candidate iteration, dirty-line preservation on VIPT synonym relocation, VIPT/VIVT coherence probe and `zero_line` handling, and `(V)`/`(P)` tag domain display in the cache inspector.
+- Fix cycle-accurate (CA) pipeline consistency:
+  - Avoid bypassing `ICache` on non-coherent CA fetches (`FetchStage.cpp`).
+  - Flush younger in-flight pipeline stages on commit-time interrupts using an exact `trap_epoch_` counter instead of a next-PC heuristic, preserve `*pipe.retired` across commit-time interrupt resets, and guard fast-retire against pending H/VS interrupts.
+  - Flush `ICache` on TLB flushes when VIVT tagging is active and use privilege context bits rather than virtual-address sign bits in `DecodeCache::flush_user()` (fixes Sv32 user/supervisor aliasing).
+- Fix CFU and MMIO device consistency:
+  - Stop `CfuUnit::query_latency()` from invoking `execute()`/`execute64()` on plugins without a `query_latency` callback (preventing state mutation during issue), and add missing `<format>` include.
+  - Honor `TlChannelA::mask` on `PutPartialData` in `ExternalMmioDevice::handle_request()` and unify external capability adapters via `ExternalCapabilityDevice<HasFb, HasInput>`.
+  - Add `SimpleFramebufferMmio` for non-DRAM `simple-framebuffer` apertures and bound MMIO accesses to `size_`.
+- Complete AXI4, AIA, H-extension interrupt, config, CLI, and TUI consistency fixes:
+  - Implement full AXI4 burst CPU requests (`process_axi4_request`), preserve 16-byte beat widths via `data_bytes`/`data_bytes_valid`, eliminate duplicate AXI4 request/response tracing, and wire `[axi] trace_axi` via `Bus::set_axi_trace_enabled()`.
+  - Wire AIA `miselect`/`mireg`, `siselect`/`sireg`, `vsiselect`/`vsireg`, `mtopei`, `stopei`, `vstopei`, APLIC delegation/`genmsi`/IDC handling, runtime XLEN handling in `Imsic::csr_read`/`csr_write` (fixing hosted-RV32), level-sensitive deassertion and `sourcecfg` pending clears in `Aplic`, and AIA FDT generation.
+  - Fix H-extension interrupt compliance: stop gating `hip.VSEIP` (`hgeip[VGEIN]`) by `hgeie`, clear `hstatus.GVA`/`SPV` on traps into HS-mode from HS/U-mode, and index vectored `vstvec` delivery by `vscause` rather than the unmapped hypervisor cause.
+  - Reject unknown cache `indexing` values in `CpuConfigParser`, replace magic setting indices in `SystemConfigModal` with `SettingIndex`, expand L2 backing up to 128 KiB (16-byte lines), and add the `simrv profile` host-profiler subcommand.
+  - Update the ACT4 RVA23 qualification suite configuration to Sail `0.17.1` and current upstream UDB schemas, and drop the Intel macOS CI runner and release target.
+
+## [v3.0.1] — 2026-12-26
+
+- Backport verified cycle-accurate, core, MMIO, CFU, AXI4, and AIA correctness fixes onto `v3.0.0`:
+  - Flush younger in-flight pipeline stages on commit-time interrupts using an exact `trap_epoch_` counter, preserve `*pipe.retired` across commit-time interrupt resets, guard fast-retire against pending H/VS interrupts, and include CA interconnect-wait guards.
+  - Stop bypassing `ICache` on non-coherent cycle-accurate instruction fetches.
+  - Fix `DecodeCache::flush_user()` to classify user vs. supervisor entries by privilege context bits (`way.ctx & 0x3u`) instead of VA sign bits (Sv32 isolation).
+  - Stop `CfuUnit::query_latency()` from calling `execute()`/`execute64()` on plugins without a `query_latency` callback (preventing state mutation during issue) and add missing `#include <format>`.
+  - Honor `TlChannelA::mask` on `PutPartialData` in `ExternalMmioDevice::handle_request()` and unify external capability adapters while preserving exact `dynamic_cast` semantics.
+  - Align AXI4 RV32 wide-beat lane/data-byte handling across all channel paths and eliminate duplicate coarse trace calls for `BusProtocol::Axi4`.
+  - Use runtime hart XLEN in `Imsic::csr_read`/`csr_write` (hosted-RV32), clear level-sensitive `Aplic::set_irq()` sources on deassertion, wire APLIC delegation/`genmsi`/IDC and `mtopei`/`stopei`/`vstopei`, and allow `Smaia`/`Ssaia` access to `miselect`/`mireg`/`siselect`/`sireg`/`vsiselect`/`vsireg`.
+  - Fix H-extension interrupt compliance: stop gating `hip.VSEIP` (`hgeip[VGEIN]`) by `hgeie`, clear `hstatus.GVA`/`SPV` on traps into HS-mode from HS/U-mode, and index vectored `vstvec` delivery by `vscause` rather than the unmapped hypervisor cause.
+  - Update the ACT4 RVA23 qualification suite configuration to Sail `0.17.1` and current upstream UDB schemas.
+
 ## [v3.0.0] — 2026-11-18
 
 - Promote SimRV 3.0.0 General Availability (GA): dual-width (RV32 / RV64) C++23 RISC-V simulator with interactive TUI workbench, classroom missions, GDB RSP, Spike lockstep, dynamic `.cfg` CPU/SoC/bus/pipeline models, external CFU/MMIO device/parity plugins, and native C++ tooling/packaging.

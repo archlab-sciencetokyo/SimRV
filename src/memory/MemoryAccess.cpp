@@ -35,6 +35,51 @@ namespace {
     return cpu.clint_mmio.mcycle > 0 ? cpu.clint_mmio.mcycle - 1 : 0;
 }
 
+[[nodiscard]] auto drain_pending_line_fill_before_walk(MemorySubsystem& mem, core::CPU& cpu,
+                                                       simrv::xlen::VirtAddr v_addr,
+                                                       ExceptionCode fault_code) -> bool {
+    auto& transfer = cpu.ca_state.data_transfer;
+    if (!cpu.machine_->runtime_profile.is_cycle_mode() || !transfer.active || !transfer.line_fill) {
+        return true;
+    }
+    Bus::TimedResponse timed{};
+    if (!mem.system_bus().try_get_timed_response(transfer.source, timed)) {
+        cpu.ca_state.waiting_for_interconnect = true;
+        return false;
+    }
+    const simrv::xlen::PhysAddr completed_line = transfer.address;
+    const simrv::xlen::VirtAddr v_completed_line = transfer.v_address;
+    transfer.reset();
+    const bool is_perm_grant = timed.payload.opcode == TlOpcodeD::Grant && !timed.has_line_data;
+    if (timed.payload.failed() || (!timed.has_line_data && !is_perm_grant)) {
+        cpu.active_context().pending_exception = fault_code;
+        cpu.active_context().pending_tval = v_addr.raw();
+        return false;
+    }
+    const auto fill_state = mem.system_bus().has_coherence() ? mesi_for(timed.payload.cap)
+                                                             : simrv::memory::MesiState::Exclusive;
+    if (is_perm_grant) {
+        cpu.dcache.upgrade_line_state(completed_line, fill_state);
+    } else {
+        cpu.dcache.insert(v_completed_line, completed_line, timed.line_data.data(), fill_state);
+        if (const auto evicted = cpu.dcache.take_last_eviction()) {
+            TlChannelC release{};
+            release.opcode = TlOpcodeC::Release;
+            release.report = report_for(evicted->state, TlCap::ToN);
+            release.size = kTlBlockSize;
+            release.source = make_tl_source(cpu.hart_id(), TlPort::Data);
+            release.hart = cpu.hart_id();
+            release.address = evicted->address;
+            TlChannelD ack{};
+            (void)mem.system_bus().release_line(release, ack);
+        }
+    }
+    TlChannelE ack{};
+    ack.sink = timed.payload.sink;
+    mem.system_bus().grant_ack(ack);
+    return true;
+}
+
 class HypervisorMemoryAccessScope {
    public:
     explicit HypervisorMemoryAccessScope(core::CPU& cpu) noexcept
@@ -336,6 +381,90 @@ auto MemoryAccess::target_read(MemorySubsystem& mem, core::CPU& cpu, simrv::xlen
         return 0;
     }
     if (simrv::compiler::unlikely(crosses_page || crosses_cache_line)) {
+        if (cpu.machine_->runtime_profile.is_cycle_mode() && hypervisor_access) {
+            const ExceptionCode hv_read_fault =
+                (is_amo && !is_lr) ? ExceptionCode::FaultStore : ExceptionCode::FaultLoad;
+            if (!drain_pending_line_fill_before_walk(mem, cpu, v_addr, hv_read_fault)) {
+                return 0;
+            }
+            const auto eff_priv_hv = cpu.effective_data_privilege();
+            const auto status_hv = cpu.active_translation_status();
+            const auto satp_hv = cpu.active_satp();
+            const bool allow_ad =
+                cpu.state().enabled_extensions.has(isa::MultiLetterExtension::Svadu) &&
+                ((static_cast<uint64_t>(cpu.state().henvcfg) & (uint64_t{1} << 61U)) != 0);
+            const PteAccess acc_hv = (is_amo && !is_lr) ? PteAccess::Write
+                                     : isa::is_hlvx_op(cpu.active_context().op_id)
+                                         ? PteAccess::ReadExecute
+                                         : PteAccess::Read;
+            const auto pmp_hv = (is_amo && !is_lr)
+                                    ? (core::PmpAccessType::Read | core::PmpAccessType::Write)
+                                    : core::PmpAccessType::Read;
+            simrv::xlen::Word result = 0;
+            for (unsigned b = 0; b < size_bytes; ++b) {
+                simrv::xlen::VirtAddr bv = apply_user_pointer_mask(cpu, v_addr + b, active_xlen);
+                simrv::xlen::PhysAddr bp{bv.raw()};
+                if (data_translation_enabled(cpu, eff_priv_hv, active_xlen, true)) {
+                    if constexpr (simrv::xlen::kIsXLen64) {
+                        if (!simrv::Mmu::is_canonical(bv, satp_hv, active_xlen)) {
+                            cpu.active_context().pending_exception =
+                                (is_amo && !is_lr) ? ExceptionCode::StorePageFault
+                                                   : ExceptionCode::LoadPageFault;
+                            cpu.active_context().pending_tval = bv.raw();
+                            return 0;
+                        }
+                    }
+                    simrv::memory::GuestPhysAddr gfa{};
+                    bool implicit_vs = false;
+                    const bool saved_virt = cpu.state().virt;
+                    cpu.state().virt = true;
+                    auto tr = mem.mmu()->translate(bv, acc_hv, eff_priv_hv, status_hv, satp_hv,
+                                                   active_xlen, allow_ad, &cpu.state(), &gfa,
+                                                   &implicit_vs);
+                    cpu.state().virt = saved_virt;
+                    if (!tr) {
+                        const auto cause = tr.error();
+                        const bool gpf =
+                            cause == to_trap_cause(ExceptionCode::GuestInstructionPageFault) ||
+                            cause == to_trap_cause(ExceptionCode::GuestLoadPageFault) ||
+                            cause == to_trap_cause(ExceptionCode::GuestStorePageFault);
+                        cpu.active_context().pending_htval = gpf ? (gfa.raw() >> 2U) : 0;
+                        cpu.active_context().pending_htinst = (gpf && implicit_vs) ? 0x3000 : 0;
+                        cpu.active_context().pending_exception = to_exception_code(cause);
+                        cpu.active_context().pending_tval = bv.raw();
+                        return 0;
+                    }
+                    bp = tr->physical_address;
+                }
+                if (!core::pmp::check_access(cpu.state(), bp, 1, pmp_hv, eff_priv_hv)) {
+                    cpu.active_context().pending_exception = hv_read_fault;
+                    cpu.active_context().pending_tval = bv.raw();
+                    return 0;
+                }
+                simrv::xlen::Word bval = 0;
+                if (mem.memory_geometry().contains(bp, 1)) {
+                    bval = simrv::memory::ram_read_fast(bp, isa::Funct3::Lbu,
+                                                        cpu.machine_->ram_view());
+                } else {
+                    TlChannelA req{};
+                    req.opcode = TlOpcodeA::Get;
+                    req.size = 0;
+                    req.hart = cpu.hart_id();
+                    req.source = make_tl_source(req.hart, TlPort::Data);
+                    req.address = bp;
+                    TlChannelD resp{};
+                    if (!mem.system_bus().send_request(req) ||
+                        !mem.system_bus().get_response(req.source, resp) || resp.failed()) {
+                        cpu.active_context().pending_exception = hv_read_fault;
+                        cpu.active_context().pending_tval = bv.raw();
+                        return 0;
+                    }
+                    bval = resp.data & 0xFFULL;
+                }
+                result |= (bval & 0xFFULL) << (8 * b);
+            }
+            return simrv::memory::extend_loaded_value(result, funct3);
+        }
         simrv::xlen::Word result = 0;
         for (unsigned b = 0; b < size_bytes; ++b) {
             simrv::xlen::VirtAddr byte_vaddr = v_addr + b;
@@ -498,7 +627,9 @@ auto MemoryAccess::target_read(MemorySubsystem& mem, core::CPU& cpu, simrv::xlen
             const auto fill_state = mem.system_bus().has_coherence()
                                         ? mesi_for(timed.payload.cap)
                                         : simrv::memory::MesiState::Exclusive;
-            cpu.dcache.insert(completed_line, timed.line_data.data(), fill_state);
+            const simrv::xlen::VirtAddr v_completed_line{
+                v_addr.raw() & ~static_cast<simrv::xlen::Address>(cpu.dcache.line_mask())};
+            cpu.dcache.insert(v_completed_line, completed_line, timed.line_data.data(), fill_state);
             release_evicted_line(mem.system_bus(), cpu.dcache, cpu.hart_id(), TlPort::Data, cpu);
             TlChannelE ack{};
             ack.sink = timed.payload.sink;
@@ -512,7 +643,7 @@ auto MemoryAccess::target_read(MemorySubsystem& mem, core::CPU& cpu, simrv::xlen
             // insertion is not this access's refill, so continue with a normal lookup/request.
         }
 
-        if (cpu.dcache.read(simrv::xlen::PhysAddr{addr}, cached_data, funct3)) {
+        if (cpu.dcache.read(v_addr, simrv::xlen::PhysAddr{addr}, cached_data, funct3)) {
             return cached_data;
         }
         cpu.record_hpm_event(core::HpmEvent::DCacheMiss);
@@ -539,6 +670,9 @@ auto MemoryAccess::target_read(MemorySubsystem& mem, core::CPU& cpu, simrv::xlen
                 return 0;
             }
             transfer = {.address = simrv::xlen::PhysAddr{line_base},
+                        .v_address =
+                            simrv::xlen::VirtAddr{v_addr.raw() & ~static_cast<simrv::xlen::Address>(
+                                                                     cpu.dcache.line_mask())},
                         .source = req.source,
                         .active = true,
                         .is_write = false,
@@ -549,7 +683,9 @@ auto MemoryAccess::target_read(MemorySubsystem& mem, core::CPU& cpu, simrv::xlen
 
         TlChannelD resp{};
         if (mem.system_bus().acquire_block(req, resp, line_data) && !resp.failed()) {
-            cpu.dcache.insert(simrv::xlen::PhysAddr{line_base}, line_data.data(),
+            const simrv::xlen::VirtAddr v_line_base{
+                v_addr.raw() & ~static_cast<simrv::xlen::Address>(cpu.dcache.line_mask())};
+            cpu.dcache.insert(v_line_base, simrv::xlen::PhysAddr{line_base}, line_data.data(),
                               mesi_for(resp.cap));
             release_evicted_line(mem.system_bus(), cpu.dcache, cpu.hart_id(), TlPort::Data, cpu);
             TlChannelE ack{};
@@ -569,6 +705,13 @@ auto MemoryAccess::target_read(MemorySubsystem& mem, core::CPU& cpu, simrv::xlen
     if (simrv::compiler::likely(!cpu.active_context().pending_exception.has_value()) &&
         simrv::compiler::likely(eff_priv == kPrivMachine || !translation_enabled) &&
         simrv::compiler::likely(geometry.contains(simrv::xlen::PhysAddr{eff_vaddr}, size_bytes))) {
+        if (simrv::compiler::unlikely(!core::pmp::check_access(
+                cpu.state(), simrv::xlen::PhysAddr{eff_vaddr}, size_bytes, pmp_req, eff_priv))) {
+            cpu.active_context().pending_exception =
+                (is_amo && !is_lr) ? ExceptionCode::FaultStore : ExceptionCode::FaultLoad;
+            cpu.active_context().pending_tval = v_addr.raw();
+            return 0;
+        }
         return issue_read(eff_vaddr);
     }
 
@@ -591,6 +734,9 @@ auto MemoryAccess::target_read(MemorySubsystem& mem, core::CPU& cpu, simrv::xlen
         is_global = entry->global;
         pbmt = entry->pbmt;
     } else {
+        if (!drain_pending_line_fill_before_walk(mem, cpu, v_addr, read_access_fault)) {
+            return 0;
+        }
         cpu.active_context().tlb_miss = true;
         cpu.record_hpm_event(core::HpmEvent::DTlbMiss);
         auto translate_res =
@@ -726,6 +872,80 @@ void MemoryAccess::target_write(MemorySubsystem& mem, core::CPU& cpu, simrv::xle
         return;
     }
     if (simrv::compiler::unlikely(crosses_page || crosses_cache_line)) {
+        if (cpu.machine_->runtime_profile.is_cycle_mode() && hypervisor_access) {
+            if (!drain_pending_line_fill_before_walk(mem, cpu, v_addr, ExceptionCode::FaultStore)) {
+                return;
+            }
+            const auto eff_priv_hv = cpu.effective_data_privilege();
+            const auto status_hv = cpu.active_translation_status();
+            const auto satp_hv = cpu.active_satp();
+            const bool allow_ad =
+                cpu.state().enabled_extensions.has(isa::MultiLetterExtension::Svadu) &&
+                ((static_cast<uint64_t>(cpu.state().henvcfg) & (uint64_t{1} << 61U)) != 0);
+            for (unsigned b = 0; b < size_bytes; ++b) {
+                simrv::xlen::VirtAddr bv = apply_user_pointer_mask(cpu, v_addr + b, active_xlen);
+                simrv::xlen::PhysAddr bp{bv.raw()};
+                if (data_translation_enabled(cpu, eff_priv_hv, active_xlen, true)) {
+                    if constexpr (simrv::xlen::kIsXLen64) {
+                        if (!simrv::Mmu::is_canonical(bv, satp_hv, active_xlen)) {
+                            cpu.active_context().pending_exception = ExceptionCode::StorePageFault;
+                            cpu.active_context().pending_tval = bv.raw();
+                            return;
+                        }
+                    }
+                    simrv::memory::GuestPhysAddr gfa{};
+                    bool implicit_vs = false;
+                    const bool saved_virt = cpu.state().virt;
+                    cpu.state().virt = true;
+                    auto tr = mem.mmu()->translate(bv, PteAccess::Write, eff_priv_hv, status_hv,
+                                                   satp_hv, active_xlen, allow_ad, &cpu.state(),
+                                                   &gfa, &implicit_vs);
+                    cpu.state().virt = saved_virt;
+                    if (!tr) {
+                        const auto cause = tr.error();
+                        const bool gpf =
+                            cause == to_trap_cause(ExceptionCode::GuestInstructionPageFault) ||
+                            cause == to_trap_cause(ExceptionCode::GuestLoadPageFault) ||
+                            cause == to_trap_cause(ExceptionCode::GuestStorePageFault);
+                        cpu.active_context().pending_htval = gpf ? (gfa.raw() >> 2U) : 0;
+                        cpu.active_context().pending_htinst = (gpf && implicit_vs) ? 0x3000 : 0;
+                        cpu.active_context().pending_exception = to_exception_code(cause);
+                        cpu.active_context().pending_tval = bv.raw();
+                        return;
+                    }
+                    bp = tr->physical_address;
+                }
+                if (!core::pmp::check_access(cpu.state(), bp, 1, core::PmpAccessType::Write,
+                                             eff_priv_hv)) {
+                    cpu.active_context().pending_exception = ExceptionCode::FaultStore;
+                    cpu.active_context().pending_tval = bv.raw();
+                    return;
+                }
+                const simrv::xlen::Word bval = (wdata >> (8 * b)) & 0xFFULL;
+                if (mem.memory_geometry().contains(bp, 1)) {
+                    simrv::memory::ram_write_fast(bp, bval, isa::Funct3::Sb,
+                                                  cpu.machine_->ram_view());
+                    note_store(bp.raw(), 1);
+                } else {
+                    TlChannelA req{};
+                    req.opcode = TlOpcodeA::PutFullData;
+                    req.size = 0;
+                    req.hart = cpu.hart_id();
+                    req.source = make_tl_source(req.hart, TlPort::Data);
+                    req.address = bp;
+                    req.data = bval;
+                    TlChannelD resp{};
+                    if (!mem.system_bus().send_request(req) ||
+                        !mem.system_bus().get_response(req.source, resp) || resp.failed()) {
+                        cpu.active_context().pending_exception = ExceptionCode::FaultStore;
+                        cpu.active_context().pending_tval = bv.raw();
+                        return;
+                    }
+                    note_store(bp.raw(), 1);
+                }
+            }
+            return;
+        }
         for (unsigned b = 0; b < size_bytes; ++b) {
             simrv::xlen::VirtAddr byte_vaddr = v_addr + b;
             simrv::xlen::Word byte_val = (wdata >> (8 * b)) & 0xFFULL;
@@ -800,7 +1020,10 @@ void MemoryAccess::target_write(MemorySubsystem& mem, core::CPU& cpu, simrv::xle
             if (is_perm_grant) {
                 cpu.dcache.upgrade_line_state(completed_line, fill_state);
             } else {
-                cpu.dcache.insert(completed_line, timed.line_data.data(), fill_state);
+                const simrv::xlen::VirtAddr v_completed_line{
+                    v_addr.raw() & ~static_cast<simrv::xlen::Address>(cpu.dcache.line_mask())};
+                cpu.dcache.insert(v_completed_line, completed_line, timed.line_data.data(),
+                                  fill_state);
                 release_evicted_line(mem.system_bus(), cpu.dcache, cpu.hart_id(), TlPort::Data,
                                      cpu);
             }
@@ -919,7 +1142,7 @@ void MemoryAccess::target_write(MemorySubsystem& mem, core::CPU& cpu, simrv::xle
             bool first_write = false;
             const auto misses_before = cpu.dcache.miss_count();
             bool cache_write_completed =
-                cpu.dcache.write(simrv::xlen::PhysAddr{addr}, data, funct3, &first_write);
+                cpu.dcache.write(v_addr, simrv::xlen::PhysAddr{addr}, data, funct3, &first_write);
             if (!cache_write_completed && (!write_through || write_allocate)) {
                 const auto misses_after = cpu.dcache.miss_count();
                 if (misses_after != misses_before)
@@ -947,11 +1170,15 @@ void MemoryAccess::target_write(MemorySubsystem& mem, core::CPU& cpu, simrv::xle
                         cpu.active_context().pending_tval = v_addr.raw();
                         return;
                     }
-                    transfer = {.address = simrv::xlen::PhysAddr{line_base},
-                                .source = req.source,
-                                .active = true,
-                                .is_write = true,
-                                .line_fill = true};
+                    transfer = {
+                        .address = simrv::xlen::PhysAddr{line_base},
+                        .v_address =
+                            simrv::xlen::VirtAddr{v_addr.raw() & ~static_cast<simrv::xlen::Address>(
+                                                                     cpu.dcache.line_mask())},
+                        .source = req.source,
+                        .active = true,
+                        .is_write = true,
+                        .line_fill = true};
                     cpu.ca_state.waiting_for_interconnect = true;
                     return;
                 }
@@ -965,22 +1192,25 @@ void MemoryAccess::target_write(MemorySubsystem& mem, core::CPU& cpu, simrv::xle
                         ack.sink = resp.sink;
                         mem.system_bus().grant_ack(ack);
                         if (is_sc && !check_sc_reservation(addr)) return;
-                        cache_write_completed = cpu.dcache.write(simrv::xlen::PhysAddr{addr}, data,
-                                                                 funct3, &first_write);
+                        cache_write_completed = cpu.dcache.write(
+                            v_addr, simrv::xlen::PhysAddr{addr}, data, funct3, &first_write);
                     }
                 } else {
                     std::array<simrv::xlen::Byte, simrv::cache::DCache::kLineBytes> line_data{};
                     if (mem.system_bus().acquire_block(req, resp, line_data) && !resp.failed()) {
-                        cpu.dcache.insert(simrv::xlen::PhysAddr{line_base}, line_data.data(),
-                                          mesi_for(resp.cap));
+                        const simrv::xlen::VirtAddr v_line_base{
+                            v_addr.raw() &
+                            ~static_cast<simrv::xlen::Address>(cpu.dcache.line_mask())};
+                        cpu.dcache.insert(v_line_base, simrv::xlen::PhysAddr{line_base},
+                                          line_data.data(), mesi_for(resp.cap));
                         release_evicted_line(mem.system_bus(), cpu.dcache, cpu.hart_id(),
                                              TlPort::Data, cpu);
                         TlChannelE ack{};
                         ack.sink = resp.sink;
                         mem.system_bus().grant_ack(ack);
                         if (is_sc && !check_sc_reservation(addr)) return;
-                        cache_write_completed = cpu.dcache.write(simrv::xlen::PhysAddr{addr}, data,
-                                                                 funct3, &first_write);
+                        cache_write_completed = cpu.dcache.write(
+                            v_addr, simrv::xlen::PhysAddr{addr}, data, funct3, &first_write);
                     }
                 }
             }
@@ -1122,6 +1352,9 @@ void MemoryAccess::target_write(MemorySubsystem& mem, core::CPU& cpu, simrv::xle
         is_global = entry->global;
         pbmt = entry->pbmt;
     } else {
+        if (!drain_pending_line_fill_before_walk(mem, cpu, v_addr, ExceptionCode::FaultStore)) {
+            return;
+        }
         cpu.active_context().tlb_miss = true;
         cpu.record_hpm_event(core::HpmEvent::DTlbMiss);
         auto translate_res =

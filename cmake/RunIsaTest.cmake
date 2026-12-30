@@ -34,6 +34,17 @@ endif()
 
 # 2. Run SimRV directly with ELF binary
 set(SIMRV_ARGS --cli -m ${ELF_PATH} -e ${END_INSNS} -b -H ${tohost_addr})
+# External RV32 ISA ELFs cover the G+C baseline and optional Zb extensions.
+# The native RV32 executable defaults to the ratified RVI20 U profile, so
+# make each test's required ISA explicit. VectorRunner selects RV32GCV itself.
+if("${test_name}" MATCHES "^rv32")
+  # Recent riscv-tests startup code writes mnstatus before entering the test.
+  set(test_isa rv32gc_smrnmi)
+  if("${test_name}" MATCHES "^rv32u(zba|zbb|zbc|zbs)-")
+    string(APPEND test_isa "_${CMAKE_MATCH_1}")
+  endif()
+  list(APPEND SIMRV_ARGS --isa ${test_isa})
+endif()
 if(CYCLE_MODE)
   list(APPEND SIMRV_ARGS --mode cycle-accurate)
 endif()

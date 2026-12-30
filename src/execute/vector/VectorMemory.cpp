@@ -27,6 +27,9 @@ namespace {
     core::CPU& cpu, simrv::xlen::VirtAddr base_addr, uint32_t total_bytes, bool is_write,
     simrv::xlen::PhysAddr* physical_address = nullptr) -> simrv::xlen::Byte* {
     if (total_bytes == 0 || cpu.machine_ == nullptr) return nullptr;
+    // A direct RAM copy would bypass dirty cache lines and the modeled interconnect. Keep it
+    // for instruction-mode execution only; cycle-accurate vector accesses must use MemoryAccess.
+    if (cpu.machine_->runtime_profile.is_cycle_mode()) return nullptr;
     // The contiguous host-pointer path cannot preserve per-element translation
     // and privilege checks for vector accesses. Lower-privilege accesses must
     // go through MemoryAccess for every element.
@@ -206,7 +209,8 @@ void execute_vl_whole(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv
             }
             const simrv::xlen::Word lo =
                 simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, isa::Funct3::Lw);
-            if (cpu.active_context().pending_exception.has_value()) {
+            if (cpu.ca_state.waiting_for_interconnect ||
+                cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
                 return;
             }
@@ -220,7 +224,8 @@ void execute_vl_whole(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv
                                                            : isa::Funct3::Ld;
             val = simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, width);
         }
-        if (cpu.active_context().pending_exception.has_value()) {
+        if (cpu.ca_state.waiting_for_interconnect ||
+            cpu.active_context().pending_exception.has_value()) {
             cpu.state().vstart = i;
             return;
         }
@@ -291,6 +296,10 @@ void execute_vs_whole(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv
                 .u8[i % cpu.state().regs.vlen_bytes()];
         simrv::memory::MemoryAccess::storeInt(mem, cpu, addr, static_cast<simrv::xlen::Word>(val),
                                               isa::Funct3::Sb);
+        if (cpu.ca_state.waiting_for_interconnect) {
+            cpu.state().vstart = i;
+            return;
+        }
         if (cpu.active_context().pending_exception.has_value()) {
             cpu.state().vstart = i;
             return;
@@ -373,6 +382,10 @@ void execute_vle(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xle
                     }
                     simrv::xlen::Word lo =
                         simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, isa::Funct3::Lw);
+                    if (cpu.ca_state.waiting_for_interconnect) {
+                        cpu.state().vstart = i;
+                        return;
+                    }
                     if (cpu.active_context().pending_exception.has_value()) {
                         if (fault_only_first && i != 0) {
                             cpu.active_context().pending_exception.reset();
@@ -389,6 +402,10 @@ void execute_vle(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xle
                 }
             } else {
                 val = simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, mem_f3);
+            }
+            if (cpu.ca_state.waiting_for_interconnect) {
+                cpu.state().vstart = i;
+                return;
             }
             if (cpu.active_context().pending_exception.has_value()) {
                 if (fault_only_first && i != 0) {
@@ -422,7 +439,8 @@ void execute_vlm(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xle
     for (auto i = static_cast<uint32_t>(cpu.state().vstart); i < evl; ++i) {
         const auto value = simrv::memory::MemoryAccess::loadInt(
             mem, cpu, simrv::xlen::VirtAddr{base_addr + i}, isa::Funct3::Lbu);
-        if (cpu.active_context().pending_exception.has_value()) {
+        if (cpu.ca_state.waiting_for_interconnect ||
+            cpu.active_context().pending_exception.has_value()) {
             cpu.state().vstart = i;
             return;
         }
@@ -452,7 +470,8 @@ void execute_vsm(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xle
         const auto value = vector::get_group_element<uint8_t>(cpu.state().regs, vs3, i);
         simrv::memory::MemoryAccess::storeInt(mem, cpu, simrv::xlen::VirtAddr{base_addr + i}, value,
                                               isa::Funct3::Sb);
-        if (cpu.active_context().pending_exception.has_value()) {
+        if (cpu.ca_state.waiting_for_interconnect ||
+            cpu.active_context().pending_exception.has_value()) {
             cpu.state().vstart = i;
             return;
         }
@@ -545,7 +564,8 @@ void execute_vse(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xle
                     simrv::memory::MemoryAccess::storeInt(
                         mem, cpu, addr, static_cast<simrv::xlen::Word>(val & 0xFFFFFFFFULL),
                         isa::Funct3::Sw);
-                    if (cpu.active_context().pending_exception.has_value()) {
+                    if (cpu.ca_state.waiting_for_interconnect ||
+                        cpu.active_context().pending_exception.has_value()) {
                         cpu.state().vstart = i;
                         return;
                     }
@@ -557,6 +577,10 @@ void execute_vse(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xle
             } else {
                 simrv::memory::MemoryAccess::storeInt(mem, cpu, addr,
                                                       static_cast<simrv::xlen::Word>(val), mem_f3);
+            }
+            if (cpu.ca_state.waiting_for_interconnect) {
+                cpu.state().vstart = i;
+                return;
             }
             if (cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
@@ -621,7 +645,8 @@ void execute_vlse(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xl
                     }
                     simrv::xlen::Word lo =
                         simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, isa::Funct3::Lw);
-                    if (cpu.active_context().pending_exception.has_value()) {
+                    if (cpu.ca_state.waiting_for_interconnect ||
+                        cpu.active_context().pending_exception.has_value()) {
                         cpu.state().vstart = i;
                         return;
                     }
@@ -632,7 +657,8 @@ void execute_vlse(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xl
             } else {
                 val = simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, mem_f3);
             }
-            if (cpu.active_context().pending_exception.has_value()) {
+            if (cpu.ca_state.waiting_for_interconnect ||
+                cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
                 return;
             }
@@ -701,7 +727,8 @@ void execute_vsse(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xl
                     simrv::memory::MemoryAccess::storeInt(
                         mem, cpu, addr, static_cast<simrv::xlen::Word>(val & 0xFFFFFFFFULL),
                         isa::Funct3::Sw);
-                    if (cpu.active_context().pending_exception.has_value()) {
+                    if (cpu.ca_state.waiting_for_interconnect ||
+                        cpu.active_context().pending_exception.has_value()) {
                         cpu.state().vstart = i;
                         return;
                     }
@@ -714,7 +741,8 @@ void execute_vsse(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::xl
                 simrv::memory::MemoryAccess::storeInt(mem, cpu, addr,
                                                       static_cast<simrv::xlen::Word>(val), mem_f3);
             }
-            if (cpu.active_context().pending_exception.has_value()) {
+            if (cpu.ca_state.waiting_for_interconnect ||
+                cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
                 return;
             }
@@ -750,7 +778,8 @@ void execute_vluxei(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::
                     }
                     simrv::xlen::Word lo =
                         simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, isa::Funct3::Lw);
-                    if (cpu.active_context().pending_exception.has_value()) {
+                    if (cpu.ca_state.waiting_for_interconnect ||
+                        cpu.active_context().pending_exception.has_value()) {
                         cpu.state().vstart = i;
                         return;
                     }
@@ -761,7 +790,8 @@ void execute_vluxei(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::
             } else {
                 val = simrv::memory::MemoryAccess::loadInt(mem, cpu, addr, mem_f3);
             }
-            if (cpu.active_context().pending_exception.has_value()) {
+            if (cpu.ca_state.waiting_for_interconnect ||
+                cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
                 return;
             }
@@ -823,7 +853,8 @@ void execute_vsuxei(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::
                     simrv::memory::MemoryAccess::storeInt(
                         mem, cpu, addr, static_cast<simrv::xlen::Word>(val & 0xFFFFFFFFULL),
                         isa::Funct3::Sw);
-                    if (cpu.active_context().pending_exception.has_value()) {
+                    if (cpu.ca_state.waiting_for_interconnect ||
+                        cpu.active_context().pending_exception.has_value()) {
                         cpu.state().vstart = i;
                         return;
                     }
@@ -836,7 +867,8 @@ void execute_vsuxei(core::CPU& cpu, simrv::memory::MemorySubsystem& mem, simrv::
                 simrv::memory::MemoryAccess::storeInt(mem, cpu, addr,
                                                       static_cast<simrv::xlen::Word>(val), mem_f3);
             }
-            if (cpu.active_context().pending_exception.has_value()) {
+            if (cpu.ca_state.waiting_for_interconnect ||
+                cpu.active_context().pending_exception.has_value()) {
                 cpu.state().vstart = i;
                 return;
             }
@@ -869,7 +901,12 @@ void execute_vector_memory(core::CPU& cpu, memory::MemorySubsystem& mem, isa::Op
                            simrv::xlen::RegId rd, simrv::xlen::RegId rs1, simrv::xlen::RegId rs2,
                            bool vm, uint32_t vl, uint32_t sew, uint32_t nfields,
                            uint32_t field_registers) {
-    const auto base_addr = cpu.state().regs.read(rs1);
+    const bool cycle_mode =
+        cpu.machine_ != nullptr && cpu.machine_->runtime_profile.is_cycle_mode();
+    const auto operand = [&](simrv::xlen::RegId reg, simrv::xlen::Register forwarded) {
+        return cycle_mode ? forwarded : cpu.state().regs.read(reg);
+    };
+    const auto base_addr = operand(rs1, cpu.active_context().rrs1);
     switch (op_id) {
         case isa::OperationId::VLE8_V:
             execute_vle<uint8_t>(cpu, mem, rd, base_addr, vm, vl, nfields, field_registers,
@@ -927,37 +964,37 @@ void execute_vector_memory(core::CPU& cpu, memory::MemorySubsystem& mem, isa::Op
             break;
 
         case isa::OperationId::VLSE8_V:
-            execute_vlse<uint8_t>(cpu, mem, rd, base_addr, cpu.state().regs.read(rs2), vm, vl,
-                                  nfields, field_registers, isa::Funct3::Lbu);
+            execute_vlse<uint8_t>(cpu, mem, rd, base_addr, operand(rs2, cpu.active_context().rrs2),
+                                  vm, vl, nfields, field_registers, isa::Funct3::Lbu);
             break;
         case isa::OperationId::VLSE16_V:
-            execute_vlse<uint16_t>(cpu, mem, rd, base_addr, cpu.state().regs.read(rs2), vm, vl,
-                                   nfields, field_registers, isa::Funct3::Lhu);
+            execute_vlse<uint16_t>(cpu, mem, rd, base_addr, operand(rs2, cpu.active_context().rrs2),
+                                   vm, vl, nfields, field_registers, isa::Funct3::Lhu);
             break;
         case isa::OperationId::VLSE32_V:
-            execute_vlse<uint32_t>(cpu, mem, rd, base_addr, cpu.state().regs.read(rs2), vm, vl,
-                                   nfields, field_registers, isa::Funct3::Lw);
+            execute_vlse<uint32_t>(cpu, mem, rd, base_addr, operand(rs2, cpu.active_context().rrs2),
+                                   vm, vl, nfields, field_registers, isa::Funct3::Lw);
             break;
         case isa::OperationId::VLSE64_V:
-            execute_vlse<uint64_t>(cpu, mem, rd, base_addr, cpu.state().regs.read(rs2), vm, vl,
-                                   nfields, field_registers, isa::Funct3::Ld);
+            execute_vlse<uint64_t>(cpu, mem, rd, base_addr, operand(rs2, cpu.active_context().rrs2),
+                                   vm, vl, nfields, field_registers, isa::Funct3::Ld);
             break;
 
         case isa::OperationId::VSSE8_V:
-            execute_vsse<uint8_t>(cpu, mem, rd, base_addr, cpu.state().regs.read(rs2), vm, vl,
-                                  nfields, field_registers, isa::Funct3::Sb);
+            execute_vsse<uint8_t>(cpu, mem, rd, base_addr, operand(rs2, cpu.active_context().rrs2),
+                                  vm, vl, nfields, field_registers, isa::Funct3::Sb);
             break;
         case isa::OperationId::VSSE16_V:
-            execute_vsse<uint16_t>(cpu, mem, rd, base_addr, cpu.state().regs.read(rs2), vm, vl,
-                                   nfields, field_registers, isa::Funct3::Sh);
+            execute_vsse<uint16_t>(cpu, mem, rd, base_addr, operand(rs2, cpu.active_context().rrs2),
+                                   vm, vl, nfields, field_registers, isa::Funct3::Sh);
             break;
         case isa::OperationId::VSSE32_V:
-            execute_vsse<uint32_t>(cpu, mem, rd, base_addr, cpu.state().regs.read(rs2), vm, vl,
-                                   nfields, field_registers, isa::Funct3::Sw);
+            execute_vsse<uint32_t>(cpu, mem, rd, base_addr, operand(rs2, cpu.active_context().rrs2),
+                                   vm, vl, nfields, field_registers, isa::Funct3::Sw);
             break;
         case isa::OperationId::VSSE64_V:
-            execute_vsse<uint64_t>(cpu, mem, rd, base_addr, cpu.state().regs.read(rs2), vm, vl,
-                                   nfields, field_registers, isa::Funct3::Sd);
+            execute_vsse<uint64_t>(cpu, mem, rd, base_addr, operand(rs2, cpu.active_context().rrs2),
+                                   vm, vl, nfields, field_registers, isa::Funct3::Sd);
             break;
 
         case isa::OperationId::VLUXEI8_V:

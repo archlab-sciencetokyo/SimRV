@@ -4,83 +4,98 @@
  */
 #pragma once
 
+#include <optional>
 #include <string_view>
 
 namespace simrv::core {
 
-enum class ExecutionEngine : unsigned char {
-    InstructionFast,
-    InstructionObservable,
-    CycleFast,
-    CycleObservable
+enum class ExecutionMode : unsigned char {
+    InstructionAccurate,
+    CycleAccurate,
 };
 enum class InteractionMode : unsigned char { Cli, Tui };
 
-[[nodiscard]] constexpr auto is_cycle_engine(ExecutionEngine engine) -> bool {
-    return engine == ExecutionEngine::CycleFast || engine == ExecutionEngine::CycleObservable;
+[[nodiscard]] constexpr auto is_cycle_mode(ExecutionMode mode) noexcept -> bool {
+    return mode == ExecutionMode::CycleAccurate;
 }
 
-[[nodiscard]] constexpr auto is_observable_engine(ExecutionEngine engine) -> bool {
-    return engine == ExecutionEngine::InstructionObservable ||
-           engine == ExecutionEngine::CycleObservable;
+[[nodiscard]] constexpr auto execution_mode_name(ExecutionMode mode) noexcept -> std::string_view {
+    return mode == ExecutionMode::CycleAccurate ? "cycle-accurate" : "instruction-accurate";
 }
 
-[[nodiscard]] constexpr auto is_fast_engine(ExecutionEngine engine) -> bool {
-    return engine == ExecutionEngine::InstructionFast || engine == ExecutionEngine::CycleFast;
-}
+struct ParsedExecutionMode {
+    ExecutionMode mode = ExecutionMode::InstructionAccurate;
+    bool detailed = false;
+};
 
-[[nodiscard]] constexpr auto select_execution_engine(bool cycle_mode, InteractionMode interaction)
-    -> ExecutionEngine {
-    if (!cycle_mode) {
-        return interaction == InteractionMode::Tui ? ExecutionEngine::InstructionObservable
-                                                   : ExecutionEngine::InstructionFast;
+namespace detail {
+[[nodiscard]] constexpr auto ascii_iequals(std::string_view lhs, std::string_view rhs) noexcept
+    -> bool {
+    if (lhs.size() != rhs.size()) return false;
+    for (std::size_t i = 0; i < lhs.size(); ++i) {
+        auto lc = static_cast<unsigned char>(lhs[i]);
+        auto rc = static_cast<unsigned char>(rhs[i]);
+        if (lc >= 'A' && lc <= 'Z') lc = static_cast<unsigned char>(lc + ('a' - 'A'));
+        if (rc >= 'A' && rc <= 'Z') rc = static_cast<unsigned char>(rc + ('a' - 'A'));
+        if (lc != rc) return false;
     }
-    return interaction == InteractionMode::Tui ? ExecutionEngine::CycleObservable
-                                               : ExecutionEngine::CycleFast;
+    return true;
+}
+}  // namespace detail
+
+[[nodiscard]] constexpr auto parse_execution_mode(std::string_view value) noexcept
+    -> std::optional<ParsedExecutionMode> {
+    if (detail::ascii_iequals(value, "instruction-accurate") ||
+        detail::ascii_iequals(value, "ia") || detail::ascii_iequals(value, "fast") ||
+        detail::ascii_iequals(value, "instruction-fast")) {
+        return ParsedExecutionMode{.mode = ExecutionMode::InstructionAccurate, .detailed = false};
+    }
+    if (detail::ascii_iequals(value, "detailed") ||
+        detail::ascii_iequals(value, "instruction-detailed") ||
+        detail::ascii_iequals(value, "instruction-observable")) {
+        return ParsedExecutionMode{.mode = ExecutionMode::InstructionAccurate, .detailed = true};
+    }
+    if (detail::ascii_iequals(value, "cycle-accurate") || detail::ascii_iequals(value, "ca") ||
+        detail::ascii_iequals(value, "cycle-fast") ||
+        detail::ascii_iequals(value, "cycle-observable")) {
+        return ParsedExecutionMode{.mode = ExecutionMode::CycleAccurate, .detailed = false};
+    }
+    return std::nullopt;
 }
 
 struct RuntimeProfile {
-    ExecutionEngine engine = ExecutionEngine::InstructionFast;
+    ExecutionMode mode = ExecutionMode::InstructionAccurate;
     InteractionMode interaction = InteractionMode::Cli;
+    bool detailed = false;  // Disables IA fast-batching (per-instruction dispatch).
     bool tracing = false;
     bool lockstep = false;
     bool gdb = false;
 
-    [[nodiscard]] constexpr auto is_cycle_mode() const -> bool { return is_cycle_engine(engine); }
-    [[nodiscard]] constexpr auto is_instruction_mode() const -> bool { return !is_cycle_mode(); }
-    [[nodiscard]] constexpr auto is_instruction_fast() const -> bool {
-        return engine == ExecutionEngine::InstructionFast;
+    [[nodiscard]] constexpr auto is_cycle_mode() const noexcept -> bool {
+        return mode == ExecutionMode::CycleAccurate;
     }
-    [[nodiscard]] constexpr auto records_cycle_history() const -> bool {
-        // GDB's CA pipeline view is an observable client even when the process
-        // was launched in the otherwise fast CLI profile.
-        return engine == ExecutionEngine::CycleObservable ||
-               (engine == ExecutionEngine::CycleFast && gdb);
+    [[nodiscard]] constexpr auto is_instruction_mode() const noexcept -> bool {
+        return !is_cycle_mode();
     }
-    [[nodiscard]] constexpr auto allows_fast_batch() const -> bool {
-        const bool fast_instruction_engine = is_fast_engine(engine) && is_instruction_mode();
-        const bool sampled_tui_engine =
-            engine == ExecutionEngine::InstructionObservable && interaction == InteractionMode::Tui;
-        return (fast_instruction_engine || sampled_tui_engine) && !tracing && !lockstep;
+    [[nodiscard]] constexpr auto is_instruction_fast() const noexcept -> bool {
+        return is_instruction_mode() && !detailed && !tracing && !lockstep;
+    }
+    [[nodiscard]] constexpr auto records_cycle_history() const noexcept -> bool {
+        // Record pipeline snapshots whenever CA mode has an interactive or GDB client.
+        return is_cycle_mode() && (interaction == InteractionMode::Tui || gdb);
+    }
+    [[nodiscard]] constexpr auto allows_fast_batch() const noexcept -> bool {
+        // TUI allows sampled fast-batching in IA unless detailed/tracing/lockstep is active.
+        return is_instruction_mode() && !detailed && !tracing && !lockstep;
     }
     // Host-cache discovery is diagnostic; batching remains fixed by interaction mode.
-    [[nodiscard]] constexpr auto fast_batch_quantum() const -> unsigned {
+    [[nodiscard]] constexpr auto fast_batch_quantum() const noexcept -> unsigned {
         return interaction == InteractionMode::Tui ? 2048U : 65536U;
     }
-    [[nodiscard]] constexpr auto execution_name() const -> std::string_view {
-        switch (engine) {
-            case ExecutionEngine::InstructionFast:
-                return "instruction-fast";
-            case ExecutionEngine::InstructionObservable:
-                return "instruction-observable";
-            case ExecutionEngine::CycleFast:
-                return "cycle-fast";
-            case ExecutionEngine::CycleObservable:
-                return "cycle-observable";
-        }
-        return "unknown";
+    [[nodiscard]] constexpr auto execution_name() const noexcept -> std::string_view {
+        return execution_mode_name(mode);
     }
-    [[nodiscard]] constexpr auto interaction_name() const -> std::string_view {
+    [[nodiscard]] constexpr auto interaction_name() const noexcept -> std::string_view {
         switch (interaction) {
             case InteractionMode::Cli:
                 return "CLI";

@@ -404,9 +404,9 @@ class Machine final : public core::IInterruptController {
                                      std::string_view source, uint64_t cycle);
     /// Reset runtime state flags and CPU state.
     void reset_state();
-    /// Dynamically switch execution engine (e.g. IA <-> CA) without reloading/rebooting.
-    void switch_execution_engine(ExecutionEngine engine);
-    void switch_execution_engine_sync(ExecutionEngine engine);
+    /// Dynamically switch execution mode (IA <-> CA) without reloading/rebooting.
+    void switch_execution_mode(ExecutionMode mode);
+    void switch_execution_mode_sync(ExecutionMode mode);
 
     std::atomic<uint64_t> tohost{0};  // Host communication register (always 64-bit for HTIF).
     std::atomic<bool> tohost_low_word_pending_{false};
@@ -493,6 +493,10 @@ class Machine final : public core::IInterruptController {
     [[nodiscard]] auto dma_controller() const noexcept -> const simrv::device::DmaController*;
     [[nodiscard]] auto axi_bridge() noexcept -> simrv::memory::Axi4Bridge*;
     [[nodiscard]] auto axi_bridge() const noexcept -> const simrv::memory::Axi4Bridge*;
+    [[nodiscard]] auto imsic_m() noexcept -> simrv::device::Imsic*;
+    [[nodiscard]] auto imsic_s() noexcept -> simrv::device::Imsic*;
+    [[nodiscard]] auto aplic_m() noexcept -> simrv::device::Aplic*;
+    [[nodiscard]] auto aplic_s() noexcept -> simrv::device::Aplic*;
     void send_input_key(uint16_t code, bool pressed);
     void send_input_mouse_motion(int32_t x, int32_t y);
     void send_input_mouse_button(uint16_t button, bool pressed);
