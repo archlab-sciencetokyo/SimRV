@@ -13,8 +13,8 @@ namespace {
 constexpr std::string_view kNoticesText = R"(SimRV Third-Party Notices & Attribution
 =======================================
 
-1. Boost.UT Testing Framework
------------------------------
+1. Boost.UT Testing Framework (version 2.3.1)
+---------------------------------------------
 SimRV bundles Boost.UT (tests/third_party/boost/ut.hpp) for native C++23 testing.
 Author: Kris Jusiak and contributors
 License: Boost Software License, Version 1.0 (https://github.com/boost-ext/ut)
@@ -24,19 +24,6 @@ License: Boost Software License, Version 1.0 (https://github.com/boost-ext/ut)
 SimRV integrates header-only utilities from the Boost C++ Libraries
 (boost::circular_buffer, boost::container, boost::pfr).
 License: Boost Software License, Version 1.0 (https://www.boost.org/)
-
-3. ankerl::nanobench Microbenchmark Framework
----------------------------------------------
-SimRV vendors ankerl::nanobench (include/simrv/third_party/nanobench.h and
-tests/third_party/nanobench.h) for runtime benchmark reporting and microbenchmarks.
-Author: Martin Leitner-Ankerl
-License: MIT License (https://github.com/martinus/nanobench)
-
-4. CLI11 Command Line Parser
-----------------------------
-SimRV vendors CLI11 (include/simrv/third_party/CLI11.hpp) for command-line parsing.
-Author: CLI11 Contributors (Henry Schreiner, et al.)
-License: 3-Clause BSD License (https://github.com/CLIUtils/CLI11)
 
 Boost Software License - Version 1.0 - August 17th, 2003
 Permission is hereby granted, free of charge, to any person or organization
@@ -55,15 +42,145 @@ a source language processor.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT.
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
+FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+3. ankerl::nanobench Microbenchmark Framework (version 4.7.0)
+-------------------------------------------------------------
+SimRV vendors ankerl::nanobench (include/simrv/third_party/nanobench.h and
+tests/third_party/nanobench.h) for runtime benchmark reporting and microbenchmarks.
+Author: Martin Leitner-Ankerl <martin.ankerl@gmail.com>
+License: MIT License (https://github.com/martinus/nanobench)
+
+MIT License
+Copyright (c) 2019-2023 Martin Leitner-Ankerl <martin.ankerl@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+4. CLI11 Command Line Parser (version 2.7.2)
+--------------------------------------------
+SimRV vendors CLI11 (include/simrv/third_party/CLI11.hpp) for command-line parsing.
+Author: CLI11 Contributors (Henry Schreiner, et al.)
+License: 3-Clause BSD License (https://github.com/CLIUtils/CLI11)
+
+CLI11 2.7.2 Copyright (c) 2017-2026 University of Cincinnati, developed by Henry
+Schreiner under NSF AWARD 1414736. All rights reserved.
+
+Redistribution and use in source and binary forms of CLI11, with or without
+modification, are permitted provided that the following conditions are met:
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 5. Architectural Specification Attribution
 -------------------------------------------
 Normative instruction descriptions, CSR definitions, and formulas in simrv::explain
-are adapted from the ratified RISC-V International specifications
-(licensed under Creative Commons Attribution 4.0 International, CC-BY-4.0):
+are adapted from the ratified RISC-V International specifications, Document Version
+20260120 (licensed under Creative Commons Attribution 4.0 International, CC-BY-4.0):
 - The RISC-V Instruction Set Manual, Volume I: Unprivileged Architecture
 - The RISC-V Instruction Set Manual, Volume II: Privileged Architecture
+
+6. JSON for Modern C++ (version 3.12.0)
+---------------------------------------
+SimRV vendors nlohmann/json (include/simrv/third_party/nlohmann/json.hpp) for
+structured report parsing and serialization.
+Website: https://github.com/nlohmann/json/tree/v3.12.0
+License: MIT License
+
+MIT License
+Copyright (c) 2013-2025 Niels Lohmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+7. libslirp User-Mode Networking Library
+----------------------------------------
+SimRV uses libslirp for VirtIO user-mode NAT networking (dynamically linked on
+native Linux/macOS builds; statically linked v4.9.9 in portable musl archives).
+Website: https://gitlab.freedesktop.org/slirp/libslirp
+License: 3-Clause BSD License
+
+Copyright (c) 1995,1996 Danny Gasparovski.  All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL DANNY
+GASPAROVSKI OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER
+IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+8. Portable Static Linux (musl) Archive Runtime Libraries
+---------------------------------------------------------
+Portable static Linux archives built from Alpine Linux statically link GLib
+(LGPL-2.1-or-later), PCRE2 (BSD-3-Clause), zlib (Zlib), gettext/libintl
+(LGPL-2.1-or-later), musl libc (MIT), and GCC runtime libraries
+(GPL-3.0-or-later WITH GCC-exception-3.1). See THIRD_PARTY_NOTICES.md for
+details and source/relinking information.
 )";
 
 }  // namespace
