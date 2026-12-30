@@ -6,7 +6,7 @@ This document lists the open-source software and architectural specifications us
 
 ## 1. Boost.UT Testing Framework
 
-SimRV vendors and embeds `Boost.UT` (`tests/third_party/boost/ut.hpp`) for native C++23 unit, integration, and end-to-end testing.
+SimRV vendors and embeds `Boost.UT` (`tests/third_party/boost/ut.hpp`, version 2.3.1) for native C++23 unit, integration, and end-to-end testing.
 
 - **Author**: Kris Jusiak (<kris@jusiak.net>) and contributors
 - **Website**: <https://github.com/boost-ext/ut>
@@ -51,7 +51,7 @@ SimRV optionally integrates header-only hardware modeling utilities from the Boo
 
 ## 3. ankerl::nanobench Microbenchmarking Library
 
-SimRV vendors `ankerl::nanobench` in `include/simrv/third_party/nanobench.h` for runtime benchmark
+SimRV vendors `ankerl::nanobench` (version 4.7.0) in `include/simrv/third_party/nanobench.h` for runtime benchmark
 reporting and in `tests/third_party/nanobench.h` for microbenchmarks and hardware counter
 performance telemetry.
 
@@ -86,14 +86,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## 4. CLI11 Command Line Parser Library
 
-SimRV vendors `CLI11` (`include/simrv/third_party/CLI11.hpp`) for type-safe modern command line parsing, Git/Cargo-style subcommands, and shell autocompletion.
+SimRV vendors `CLI11` (`include/simrv/third_party/CLI11.hpp`, version 2.7.2) for type-safe modern command line parsing, Git/Cargo-style subcommands, and shell autocompletion.
 
 - **Author**: Henry Schreiner and contributors (University of Cincinnati)
 - **Website**: <https://github.com/CLIUtils/CLI11>
 - **License**: 3-Clause BSD License
 
 ```
-CLI11 2.4.2 Copyright (c) 2017-2024 University of Cincinnati, developed by Henry
+CLI11 2.7.2 Copyright (c) 2017-2026 University of Cincinnati, developed by Henry
 Schreiner under NSF AWARD 1414736. All rights reserved.
 
 Redistribution and use in source and binary forms of CLI11, with or without
@@ -138,4 +138,86 @@ SimRV vendors the single-header JSON for Modern C++ library in
 <https://github.com/nlohmann/json/tree/v3.12.0>, authored and maintained by Niels Lohmann and
 contributors (copyright 2013-2025). It is used for structured report parsing and serialization.
 The pinned source is the upstream v3.12.0 single-header release. The MIT license is included at
-`include/simrv/third_party/nlohmann/LICENSE.MIT`.
+`include/simrv/third_party/nlohmann/LICENSE.MIT` and reproduced below:
+
+```
+MIT License
+
+Copyright (c) 2013-2025 Niels Lohmann
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## 7. libslirp User-Mode Networking Library
+
+SimRV uses `libslirp` for VirtIO user-mode NAT networking. Native Linux (RPM/DEB) and macOS
+builds dynamically link the system or Homebrew `libslirp` library. Portable static Linux (musl)
+release archives statically link `libslirp` v4.9.9.
+
+- **Website**: <https://gitlab.freedesktop.org/slirp/libslirp>
+- **License**: 3-Clause BSD License (`BSD-3-Clause`)
+
+```
+Copyright (c) 1995,1996 Danny Gasparovski.  All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL
+DANNY GASPAROVSKI OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+---
+
+## 8. Portable Static Linux (musl) Archive Runtime Libraries
+
+In addition to `libslirp`, the portable static Linux release archives built from Alpine Linux
+(`edge`, via `.github/scripts/portable-musl-release.sh`) statically link the following system
+libraries:
+
+- **GLib** (`glib-static`): `LGPL-2.1-or-later`
+- **PCRE2** (`pcre2-static`): `BSD-3-Clause`
+- **zlib** (`zlib-static`): `Zlib`
+- **gettext / libintl** (`gettext-static`): `LGPL-2.1-or-later`
+- **musl libc**: `MIT`
+- **GCC runtime (`libgcc`, `libstdc++`)**: `GPL-3.0-or-later WITH GCC-exception-3.1`
+
+Full license texts and corresponding source packages for these libraries are provided by the
+Alpine Linux project (<https://pkgs.alpinelinux.org/>). Users who need to relink against modified
+versions of LGPL-licensed libraries can rebuild SimRV from source with dynamic linking or via
+`.github/scripts/portable-musl-release.sh`.
