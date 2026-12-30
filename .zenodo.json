@@ -1,6 +1,6 @@
 {
   "title": "SimRV: A Dual-Width Explainable RISC-V System Simulator",
-  "version": "3.0.0",
+  "version": "3.1.0-beta.1",
   "upload_type": "software",
   "description": "A high-performance, dual-width (RV64/RV32) explainable RISC-V system simulator for computer architecture education, full-system Linux/RTOS execution, and microarchitectural research.",
   "license": "MIT",
