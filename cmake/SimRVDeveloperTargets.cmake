@@ -72,12 +72,12 @@ if(SIMRV_VECTOR_TESTS_DIR
   add_custom_target(
     vector-gate
     COMMAND
-      $<TARGET_FILE:simrv-vector> --simrv
+      $<TARGET_FILE:simrv-vector-tests> --simrv
       $<TARGET_FILE:SimRV> --xlen ${SIMRV_XLEN} --gcc ${RISCV_GCC} --objcopy
       ${RISCV_OBJCOPY} --nm ${RISCV_NM} --work-dir
       ${CMAKE_CURRENT_BINARY_DIR}/vector-tests-gen --vector-tests-dir
       ${SIMRV_VECTOR_TESTS_DIR}
-    DEPENDS SimRV simrv-vector
+    DEPENDS SimRV simrv-vector-tests
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     COMMENT "Running Full Vector validation gate")
 endif()

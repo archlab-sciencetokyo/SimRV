@@ -1442,7 +1442,8 @@ void ExecuteUnitVector::execute_vector(core::CPU& cpu, memory::MemorySubsystem& 
 
     // Vector 1.0 requires every successfully completed vector instruction, including vset*vl*, to
     // reset vstart. Faulting vector memory operations leave the faulting element index for resume.
-    if (!cpu.active_context().pending_exception.has_value()) {
+    if (!cpu.active_context().pending_exception.has_value() &&
+        !cpu.ca_state.waiting_for_interconnect) {
         cpu.state().mark_extension_dirty(core::MstatusBit::Vs);
         if (is_vector_fp(op_id)) {
             // Vector FP may update scalar FP registers or fflags. Setting FS Dirty

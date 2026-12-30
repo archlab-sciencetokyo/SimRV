@@ -295,7 +295,7 @@ void test_left_pane_runtime_summaries() {
               row(29).contains("breakpoints") && !row(29).contains("privilege"),
           "debug summary");
 
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     check(row(21).contains("Cycle Accurate") && row(27).contains("I-cache") &&
               row(28).contains("D-cache") && row(29).contains("limit"),
           "CA summary");
@@ -306,7 +306,7 @@ void test_ca_model_cache_application() {
         if (!condition) std::abort();
     };
     ConcreteMachine machine;
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleObservable;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
 
     simrv::tui::SysConfigDraft draft{};
     draft.cycle_accurate = true;
@@ -434,7 +434,7 @@ void test_mmio_device_and_dma() {
     check(pci_rng->get_queue_state(0)->last_avail_idx == 1);
 
     // A reset invalidates deferred completions, even if the same queue is restored.
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     simrv::pipeline::DmaTimingConfig timing{};
     timing.enabled = true;
     timing.setup_latency = 10;
@@ -679,7 +679,7 @@ void test_dma_controller() {
     check(!dma.is_done());
 
     // 5. Cycle-Accurate mode deferred transfer and interrupt
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     simrv::pipeline::DmaTimingConfig ca_cfg{
         .enabled = true,
         .setup_latency = 10,
@@ -736,7 +736,7 @@ void test_dma_controller() {
     check((machine.cpu.plic_mmio.plic_pending[0] & kDmaIrqMask) == 0);
 
     // 6. Error handling
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     dma.reset();
     dma.write32(simrv::device::DmaController::kRegByteCount, 0);
     dma.write32(simrv::device::DmaController::kRegControl,
@@ -803,7 +803,7 @@ void test_ia_tui_uart_input_waits_for_frame() {
     simrv::core::Machine machine(simrv::core::MachineConfig{.execution = {.appmode = false}});
     machine.cpu.reset();
     machine.set_tui_enabled_for_testing(true);
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionObservable;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.mutable_uart_for_testing() = std::make_unique<simrv::device::Uart>(machine);
 
     simrv::memory::TlChannelA enable_rx_irq{};
@@ -908,7 +908,7 @@ void test_os_sampled_fast_batch_eligibility() {
         if (!condition) std::abort();
     };
     simrv::core::Machine machine(simrv::core::MachineConfig{.execution = {.appmode = false}});
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionObservable;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.runtime_profile.interaction = simrv::core::InteractionMode::Tui;
 
     // A zero-length batch exercises runner eligibility and the OS fast path's interrupt
@@ -1037,7 +1037,7 @@ void test_timed_page_walk_transitions() {
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
 
     constexpr simrv::xlen::Address physical = simrv::memory::kDramBaseAddress.raw();
     constexpr simrv::xlen::Address root = physical + 0x1000;
@@ -1248,7 +1248,7 @@ void test_cycle_kernel_golden_translated_fetch() {
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
@@ -1305,7 +1305,7 @@ void test_cycle_kernel_golden_translated_load() {
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
@@ -1442,7 +1442,7 @@ void test_memory_access_fails_closed_when_request_is_rejected() {
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
     machine.cpu.machine_ = &machine;
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
 
     constexpr simrv::xlen::Address address = (simrv::memory::kDramBaseAddress + 0x180).raw();
     constexpr simrv::xlen::Address blocker_address =
@@ -1716,7 +1716,7 @@ void test_cross_line_dma_write_invalidates_only_touched_lines() {
     machine.set_ram_for_testing(ram.data(), ram.size());
     machine.cpu.machine_ = &machine;
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
 
     constexpr simrv::xlen::Address first_line = (simrv::memory::kDramBaseAddress + 0x300).raw();
     auto& bus = machine.memory().system_bus();
@@ -1886,12 +1886,12 @@ void test_dma_write_invalidates_reservations_in_all_modes() {
     const auto check = [](bool condition) {
         if (!condition) std::abort();
     };
-    for (auto engine :
-         {simrv::core::ExecutionEngine::InstructionFast, simrv::core::ExecutionEngine::CycleFast}) {
+    for (auto mode : {simrv::core::ExecutionMode::InstructionAccurate,
+                      simrv::core::ExecutionMode::CycleAccurate}) {
         ConcreteMachine machine;
         std::vector<simrv::xlen::Byte> ram(4096, simrv::xlen::Byte{0});
         machine.set_ram_for_testing(ram.data(), ram.size());
-        machine.runtime_profile.engine = engine;
+        machine.runtime_profile.mode = mode;
         auto& reservations = machine.memory().reservation_table();
         constexpr simrv::xlen::Address base = (simrv::memory::kDramBaseAddress + 0x100).raw();
         reservations.set_reservation(simrv::xlen::HartId{0}, simrv::xlen::PhysAddr{base + 8});
@@ -2071,7 +2071,7 @@ void test_global_cycle_smp_pipeline_ordering() {
             simrv::core::MachineConfig{.execution = {.appmode = false, .smp_quantum = 1}});
         std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
         machine.set_ram_for_testing(ram.data(), ram.size());
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
 
@@ -2131,7 +2131,7 @@ void test_global_cycle_smp_amo_retry() {
         .execution = {.appmode = false, .num_harts = 2, .smp_quantum = 1}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     machine.primary_hart().machine_ = &machine;
     machine.primary_hart().reset();
     auto secondary = std::make_unique<simrv::core::CPU>();
@@ -2175,7 +2175,7 @@ void test_multithreaded_parallel_matches_global_cycle() {
             .execution = {.appmode = true, .smp_quantum = 7, .smp_mode = mode}});
         std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
         machine.set_ram_for_testing(ram.data(), ram.size());
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleObservable;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.primary_hart().machine_ = &machine;
         machine.primary_hart().reset();
         auto secondary = std::make_unique<simrv::core::CPU>();
@@ -2230,7 +2230,7 @@ void test_global_cycle_timer_phase_ordering() {
         simrv::core::MachineConfig{.execution = {.appmode = false, .smp_quantum = 1}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -2322,7 +2322,7 @@ void test_ca_quantum_smp_batching() {
         simrv::core::MachineConfig{.execution = {.appmode = false, .smp_quantum = 7}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -2374,7 +2374,7 @@ void test_ca_quantum_single_hart_batching() {
         simrv::core::MachineConfig{.execution = {.appmode = false, .smp_quantum = kQuantum}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -2409,7 +2409,7 @@ void test_ca_mt_smp_pause_and_snapshots(int attempt) {
                                    .tui = {.enabled = true, .inspection_output = {}}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -2500,7 +2500,7 @@ void test_ca_mt_smp_pause_and_snapshots(int attempt) {
     machine.execute_cycle_for_testing();
     machine.pause();
     const auto before_switch = machine.tui_execution_snapshot(1).instruction_count;
-    machine.switch_execution_engine(simrv::core::ExecutionEngine::InstructionFast);
+    machine.switch_execution_mode(simrv::core::ExecutionMode::InstructionAccurate);
     machine.service_control_commands();
     machine.resume();
     const auto switch_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -2513,7 +2513,7 @@ void test_ca_mt_smp_pause_and_snapshots(int attempt) {
     check(machine.tui_execution_snapshot(1).instruction_count > before_switch);
 
     machine.pause();
-    machine.switch_execution_engine(simrv::core::ExecutionEngine::CycleFast);
+    machine.switch_execution_mode(simrv::core::ExecutionMode::CycleAccurate);
     machine.service_control_commands();
     machine.resume();
     const auto before_cycle = machine.tui_execution_snapshot(1).cycle_count;
@@ -2535,7 +2535,7 @@ void test_cycle_kernel_golden_forwarding() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
         machine.cpu.pipeline_sim.config.enable_forwarding = true;
 
@@ -2572,8 +2572,11 @@ void test_cycle_kernel_golden_forwarding() {
 }
 
 void test_tui_mode_sim_thread_multiple_step_sync() {
-    const auto check = [](bool condition) {
-        if (!condition) std::abort();
+    const auto check = [](bool condition, const char* msg) {
+        if (!condition) {
+            std::cerr << "[FAIL] test_tui_mode_sim_thread_multiple_step_sync: " << msg << '\n';
+            std::abort();
+        }
     };
     ConcreteMachine machine(
         simrv::core::MachineConfig{.execution = {.appmode = true,
@@ -2582,7 +2585,7 @@ void test_tui_mode_sim_thread_multiple_step_sync() {
                                    .tui = {.enabled = true, .inspection_output = {}}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -2613,10 +2616,11 @@ void test_tui_mode_sim_thread_multiple_step_sync() {
         simrv::xlen::Counter before = machine.primary_hart().clint_mmio.mcycle;
         machine.step_sync(std::chrono::milliseconds(1000));
         simrv::xlen::Counter after = machine.primary_hart().clint_mmio.mcycle;
-        check(after == before + 1);
+        check(after == before + 1, "mcycle did not advance by 1");
         const auto snapshot = machine.tui_execution_snapshot();
-        check(snapshot.cycle_count == after);
-        check(snapshot.execution_state == simrv::core::ExecutionState::Paused);
+        check(snapshot.cycle_count == after, "snapshot cycle_count mismatch");
+        check(snapshot.execution_state == simrv::core::ExecutionState::Paused,
+              "snapshot execution_state not Paused");
     }
 
     machine.request_exit();
@@ -2657,7 +2661,7 @@ void test_cycle_kernel_golden_load_use() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
@@ -2732,7 +2736,7 @@ void test_cycle_kernel_golden_fp_dependencies() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
         machine.cpu.state().mstatus |= simrv::core::MstatusBit::Fs;
 
@@ -2826,7 +2830,7 @@ void test_cycle_kernel_golden_data_refill() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
         machine.memory().initialize_mmu();
 
@@ -2883,7 +2887,7 @@ void test_cycle_kernel_golden_fence_serialization() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
         machine.cpu.pipeline_sim.config.fence_flush_penalty = 2;
 
@@ -2927,7 +2931,7 @@ void test_cycle_kernel_golden_amo_writeback() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
         machine.cpu.pipeline_sim.config.enable_forwarding = true;
 
@@ -3004,7 +3008,7 @@ void test_cycle_kernel_golden_multicycle_execute() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
         machine.cpu.pipeline_sim.config.mul_latency = 3;
 
@@ -3050,7 +3054,7 @@ void test_cycle_kernel_golden_branch_recovery() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
@@ -3096,7 +3100,7 @@ void test_cycle_kernel_golden_instruction_refill() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
@@ -3142,7 +3146,7 @@ void test_cycle_kernel_golden_precise_trap() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
@@ -3193,7 +3197,7 @@ void test_cycle_kernel_golden_interrupt_boundary() {
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
-        machine.runtime_profile.engine = simrv::core::ExecutionEngine::CycleFast;
+        machine.runtime_profile.mode = simrv::core::ExecutionMode::CycleAccurate;
         machine.cpu.pipeline_sim.config.pipeline_type = type;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
@@ -3251,18 +3255,18 @@ void test_cycle_policy_architectural_equivalence() {
         size_t history_size = 0;
         uint64_t data_misses = 0;
     };
-    const auto run = [&](simrv::core::ExecutionEngine engine,
-                         simrv::pipeline::PipelineType pipeline_type) {
+    const auto run = [&](simrv::core::ExecutionMode mode,
+                         simrv::pipeline::PipelineType pipeline_type,
+                         bool record_snapshots = false) {
         ConcreteMachine machine;
         std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = engine;
+        machine.runtime_profile.mode = mode;
         machine.cpu.pipeline_sim.config.pipeline_type = pipeline_type;
-        machine.cpu.pipeline_sim.config.record_snapshots =
-            engine == simrv::core::ExecutionEngine::CycleObservable;
+        machine.cpu.pipeline_sim.config.record_snapshots = record_snapshots;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
         constexpr simrv::xlen::Address data_address = pc + 0x100;
@@ -3288,7 +3292,7 @@ void test_cycle_policy_architectural_equivalence() {
             machine.memory().system_bus().advance_cycle();
         }
         simrv::xlen::Word memory_value = 0;
-        if (simrv::core::is_cycle_engine(engine)) {
+        if (simrv::core::is_cycle_mode(mode)) {
             check(machine.cpu.dcache.read(simrv::xlen::PhysAddr{data_address}, memory_value,
                                           simrv::isa::Funct3::Lw));
         } else {
@@ -3304,16 +3308,16 @@ void test_cycle_policy_architectural_equivalence() {
                       .data_misses = machine.cpu.dcache.miss_count()};
     };
 
-    const auto functional = run(simrv::core::ExecutionEngine::InstructionFast,
+    const auto functional = run(simrv::core::ExecutionMode::InstructionAccurate,
                                 simrv::pipeline::PipelineType::FiveStage);
-    const auto fast_five =
-        run(simrv::core::ExecutionEngine::CycleFast, simrv::pipeline::PipelineType::FiveStage);
-    const auto observable_five = run(simrv::core::ExecutionEngine::CycleObservable,
-                                     simrv::pipeline::PipelineType::FiveStage);
-    const auto fast_three =
-        run(simrv::core::ExecutionEngine::CycleFast, simrv::pipeline::PipelineType::ThreeStage);
-    const auto observable_three = run(simrv::core::ExecutionEngine::CycleObservable,
-                                      simrv::pipeline::PipelineType::ThreeStage);
+    const auto fast_five = run(simrv::core::ExecutionMode::CycleAccurate,
+                               simrv::pipeline::PipelineType::FiveStage, false);
+    const auto observable_five = run(simrv::core::ExecutionMode::CycleAccurate,
+                                     simrv::pipeline::PipelineType::FiveStage, true);
+    const auto fast_three = run(simrv::core::ExecutionMode::CycleAccurate,
+                                simrv::pipeline::PipelineType::ThreeStage, false);
+    const auto observable_three = run(simrv::core::ExecutionMode::CycleAccurate,
+                                      simrv::pipeline::PipelineType::ThreeStage, true);
     const auto check_architectural_equivalence = [&](std::string_view model,
                                                      const Result& candidate) {
         const auto compare = [&](std::string_view field, auto expected, auto actual) {
@@ -3357,7 +3361,7 @@ void test_dynamic_mode_switching_cache_behavior() {
     machine.cpu.reset();
     machine.memory().initialize_mmu();
     // Start in InstructionFast mode
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.cpu.pipeline_sim.config.pipeline_type = simrv::pipeline::PipelineType::FiveStage;
 
     constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
@@ -3386,8 +3390,9 @@ void test_dynamic_mode_switching_cache_behavior() {
     check(machine.cpu.dcache.hit_count() == 0);
     check(machine.cpu.dcache.miss_count() == 0);
 
-    // Switch dynamically to CycleObservable without reboot or reload!
-    machine.switch_execution_engine(simrv::core::ExecutionEngine::CycleObservable);
+    // Switch dynamically to observable CA mode (TUI interaction) without reboot or reload!
+    machine.runtime_profile.interaction = simrv::core::InteractionMode::Tui;
+    machine.switch_execution_mode(simrv::core::ExecutionMode::CycleAccurate);
     check(machine.runtime_profile.is_cycle_mode());
     check(machine.cpu.pipeline_sim.config.record_snapshots);
     check(machine.cpu.icache.line_state(simrv::xlen::PhysAddr{pc}) ==
@@ -3417,7 +3422,7 @@ void test_dynamic_mode_switching_cache_behavior() {
     check(mem_val == 42);
 
     // Switch dynamically back to InstructionFast without reload
-    machine.switch_execution_engine(simrv::core::ExecutionEngine::InstructionFast);
+    machine.switch_execution_mode(simrv::core::ExecutionMode::InstructionAccurate);
     check(machine.runtime_profile.is_instruction_fast());
     check(!machine.cpu.pipeline_sim.config.record_snapshots);
 
@@ -3437,14 +3442,15 @@ void test_instruction_policy_architectural_equivalence() {
         simrv::xlen::Counter retired = 0;
         simrv::xlen::Counter cycles = 0;
     };
-    const auto run = [](simrv::core::ExecutionEngine engine) {
+    const auto run = [](simrv::core::ExecutionMode mode, bool detailed = false) {
         ConcreteMachine machine;
         std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
         machine.set_ram_for_testing(ram.data(), ram.size());
         machine.cpu.machine_ = &machine;
         machine.cpu.reset();
         machine.memory().initialize_mmu();
-        machine.runtime_profile.engine = engine;
+        machine.runtime_profile.mode = mode;
+        machine.runtime_profile.detailed = detailed;
 
         constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
         constexpr std::array<simrv::xlen::Instruction, 6> program = {
@@ -3473,8 +3479,8 @@ void test_instruction_policy_architectural_equivalence() {
                       .cycles = machine.cpu.clint_mmio.mcycle};
     };
 
-    const auto fast = run(simrv::core::ExecutionEngine::InstructionFast);
-    const auto observable = run(simrv::core::ExecutionEngine::InstructionObservable);
+    const auto fast = run(simrv::core::ExecutionMode::InstructionAccurate, false);
+    const auto observable = run(simrv::core::ExecutionMode::InstructionAccurate, true);
     check(fast.x1 == 42 && fast.x2 == simrv::memory::kDramBaseAddress + 0x100 && fast.x3 == 42);
     check(fast.memory_value == 42 && fast.retired == 8);
     check(fast.x1 == observable.x1 && fast.x2 == observable.x2 && fast.x3 == observable.x3);
@@ -3572,6 +3578,84 @@ void test_aia_aplic_and_imsic() {
 
     assert((machine.cpu.state().mip & simrv::core::MipBit::Seip) != 0);
     assert((imsic_s.csr_read(simrv::xlen::HartId{0}, 0x44) & 0xffff) == 5);  // topei returns ID 5
+
+    // Machine-wired IMSIC CSRs (siselect/sireg, stopei, miselect/mireg, mtopei) and APLIC
+    // delegation
+    {
+        simrv::core::MachineConfig aia_cfg{};
+        const auto aia_spec = simrv::isa::parse_isa_spec((SIMRV_XLEN == 64) ? "rv64gch_smaia_ssaia"
+                                                                            : "rv32gch_smaia_ssaia")
+                                  .value();
+        aia_cfg.isa.isa_preset = aia_spec.misa_bits;
+        aia_cfg.isa.enabled_extensions = aia_spec.extension_set;
+        aia_cfg.soc.disable_unlisted_devices = true;
+        auto aia_uart = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Uart);
+        auto aia_imsic = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Imsic);
+        auto aia_aplic = simrv::core::soc_device_default(simrv::core::SoCDeviceKind::Aplic);
+        aia_cfg.soc.devices = {aia_uart, aia_imsic, aia_aplic};
+
+        simrv::core::Machine aia_machine(aia_cfg);
+        auto init_res = aia_machine.initialize();
+        if (!init_res.has_value()) {
+            std::cerr << "AIA machine init failed: " << init_res.error() << "\n";
+            std::abort();
+        }
+        auto check = [](bool cond, const char* msg) {
+            if (!cond) {
+                std::cerr << "AIA test failed: " << msg << "\n";
+                std::abort();
+            }
+        };
+        auto& hart0 = aia_machine.primary_hart();
+        hart0.state().priv = simrv::xlen::PrivilegeLevel::Supervisor;
+
+        // S-mode indirect IMSIC access via siselect / sireg
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x150U}, 0x70U).has_value(), "siselect 0x70");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x151U}, 1U).has_value(), "sireg eidelivery");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x150U}, 0xC0U).has_value(), "siselect 0xC0");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x151U}, 1U << 7U).has_value(), "sireg eie0");
+
+        // M-mode APLIC delegates source 7 to S-mode APLIC in MSI mode
+        check(aia_machine.aplic_m() != nullptr && aia_machine.aplic_s() != nullptr,
+              "aplic_m and aplic_s present");
+        check(
+            (aia_machine.aplic_m()->read32(simrv::memory::MmioOffset{0x0000U}) & 0x80000000U) != 0,
+            "aplic domaincfg bit 31 set");
+        aia_machine.aplic_m()->write32(simrv::memory::MmioOffset{0x0004U + 6U * 4U}, 0x400U);
+        aia_machine.aplic_s()->write32(simrv::memory::MmioOffset{0x0000U}, 0x104U);  // IE=1, DM=1
+        aia_machine.aplic_s()->write32(simrv::memory::MmioOffset{0x1e00U}, 1U << 7U);
+        aia_machine.aplic_s()->write32(simrv::memory::MmioOffset{0x3004U + 6U * 4U}, 7U);
+        aia_machine.set_platform_irq(7, true);
+        hart0.apply_pending_interrupt_lines(aia_machine);
+
+        check((hart0.state().mip & simrv::core::MipBit::Seip) != 0,
+              "seip asserted by aplic->imsic");
+        const auto stopei = hart0.read_csr(simrv::xlen::CsrNumber{0x15CU});
+        check(stopei.has_value() && (*stopei & 0xffffU) == 7U, "stopei returns 7");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x15CU}, 0U).has_value(), "stopei claim");
+        hart0.apply_pending_interrupt_lines(aia_machine);
+        check(hart0.read_csr(simrv::xlen::CsrNumber{0x15CU}).value() == 0U, "stopei cleared");
+        check((hart0.state().mip & simrv::core::MipBit::Seip) == 0, "seip cleared after claim");
+
+        // genmsi triggers MSI on S-mode IMSIC
+        aia_machine.aplic_s()->write32(simrv::memory::MmioOffset{0x3000U}, 7U);
+        check((hart0.read_csr(simrv::xlen::CsrNumber{0x15CU}).value() & 0xffffU) == 7U,
+              "genmsi triggers stopei 7");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x15CU}, 0U).has_value(), "genmsi claim");
+
+        // M-mode indirect IMSIC access + mtopei claim
+        hart0.state().priv = simrv::xlen::PrivilegeLevel::Machine;
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x350U}, 0x70U).has_value(), "miselect 0x70");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x351U}, 1U).has_value(), "mireg eidelivery");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x350U}, 0xC0U).has_value(), "miselect 0xC0");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x351U}, 1U << 3U).has_value(), "mireg eie0");
+        aia_machine.imsic_m()->write32(simrv::memory::MmioOffset{0x000U}, 3U);
+        check((hart0.read_csr(simrv::xlen::CsrNumber{0x35CU}).value() & 0xffffU) == 3U,
+              "mtopei returns 3");
+        check(hart0.write_csr(simrv::xlen::CsrNumber{0x35CU}, 0U).has_value(), "mtopei claim");
+        check(hart0.read_csr(simrv::xlen::CsrNumber{0x35CU}).value() == 0U, "mtopei cleared");
+    }
+
     std::cout << "[PASS] test_aia_aplic_and_imsic\n";
 }
 
@@ -4237,7 +4321,7 @@ void test_sbi_multihart_rfence() {
     simrv::core::Machine machine(simrv::core::MachineConfig{.execution = {.appmode = false}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -4305,7 +4389,7 @@ void test_ia_multihart_lr_sc_coherence() {
     simrv::core::Machine machine(simrv::core::MachineConfig{.execution = {.appmode = false}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -4448,7 +4532,7 @@ void test_ia_multithreaded_smp_execution() {
         .execution = {.appmode = true, .smp_mode = simrv::core::SmpMode::MultiThreaded}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.set_smp_parallel_for_testing(true);
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
@@ -4527,7 +4611,7 @@ void test_quantum_smp_baremetal_execution() {
         simrv::core::MachineConfig{.execution = {.appmode = true, .smp_quantum = 100}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -4597,7 +4681,7 @@ void test_smp_instruction_limit_is_machine_wide() {
         .execution = {.appmode = true, .num_harts = 2, .smp_quantum = 16, .fincnt = 4}});
     std::vector<simrv::xlen::Byte> ram(1024 * 1024, simrv::xlen::Byte{0});
     machine.set_ram_for_testing(ram.data(), ram.size());
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
 
@@ -4635,7 +4719,7 @@ void test_load_after_amo_readonly_page() {
     machine.cpu.machine_ = &machine;
     machine.cpu.reset();
     machine.memory().initialize_mmu();
-    machine.runtime_profile.engine = simrv::core::ExecutionEngine::InstructionFast;
+    machine.runtime_profile.mode = simrv::core::ExecutionMode::InstructionAccurate;
 
     constexpr simrv::xlen::Address pc = simrv::memory::kDramBaseAddress.raw();
     constexpr simrv::xlen::Address ro_page = pc + 0x2000;

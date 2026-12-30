@@ -461,7 +461,8 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
             (ctx.padr2 == ctx.padr1 + 2) &&
             ((ctx.padr1.raw() & icache.line_mask()) <= (icache.line_bytes() - 4u));
         if (single_line) {
-            if (!machine.memory_.system_bus().has_coherence()) {
+            if (!machine.memory_.system_bus().has_coherence() &&
+                !machine.runtime_profile.is_cycle_mode()) {
                 const auto fetch_halfword =
                     [&](simrv::xlen::PhysAddr address,
                         simrv::xlen::VirtAddr vaddr) -> std::optional<uint16_t> {
@@ -508,7 +509,7 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
             uint32_t w_data = 0;
             if (!refill_in_progress) {
                 const auto misses_before = icache.miss_count();
-                if (icache.read(ctx.padr1, w_data)) {
+                if (icache.read(state_.pc, ctx.padr1, w_data)) {
                     trigger_prefetch(line_base);
                     if ((w_data & 0x3) != 0x3) {
                         ctx.ir_org = w_data & 0xFFFF;
@@ -549,7 +550,9 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
                     const auto fill_state = machine.memory_.system_bus().has_coherence()
                                                 ? simrv::memory::mesi_for(timed.payload.cap)
                                                 : simrv::memory::MesiState::Exclusive;
-                    icache.insert(line_base, timed.line_data.data(), fill_state);
+                    const simrv::xlen::VirtAddr line_vaddr{
+                        state_.pc.raw() & ~static_cast<simrv::xlen::Address>(icache.line_mask())};
+                    icache.insert(line_vaddr, line_base, timed.line_data.data(), fill_state);
                     release_instruction_eviction(machine, *this);
                     machine.memory_.system_bus().grant_ack(
                         simrv::memory::TlChannelE{.sink = timed.payload.sink});
@@ -605,7 +608,10 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
                 ctx.pending_tval = state_.pc.raw();
                 return;
             }
-            icache.insert(line_base, line_data.data(), simrv::memory::mesi_for(resp.cap));
+            const simrv::xlen::VirtAddr line_vaddr{
+                state_.pc.raw() & ~static_cast<simrv::xlen::Address>(icache.line_mask())};
+            icache.insert(line_vaddr, line_base, line_data.data(),
+                          simrv::memory::mesi_for(resp.cap));
             release_instruction_eviction(machine, *this);
             machine.memory_.system_bus().grant_ack(simrv::memory::TlChannelE{.sink = resp.sink});
             const auto byte_offset = static_cast<size_t>(ctx.padr1.raw() - line_base.raw());
@@ -621,7 +627,8 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
         auto fetch_halfword = [&](simrv::xlen::PhysAddr paddr,
                                   simrv::xlen::VirtAddr vaddr) -> std::optional<uint16_t> {
             uint16_t h_data = 0;
-            if (!machine.memory_.system_bus().has_coherence()) {
+            if (!machine.memory_.system_bus().has_coherence() &&
+                !machine.runtime_profile.is_cycle_mode()) {
                 if (machine.ram_view().contains(paddr, sizeof(uint16_t))) {
                     std::memcpy(&h_data, machine.ram_view().unchecked_ptr(paddr), sizeof(h_data));
                     return h_data;
@@ -655,7 +662,7 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
 
             if (!h_refill_in_progress) {
                 const auto misses_before = icache.miss_count();
-                if (icache.read16(paddr, h_data)) {
+                if (icache.read16(vaddr, paddr, h_data)) {
                     trigger_prefetch(h_line_base);
                     return h_data;
                 }
@@ -692,7 +699,9 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
                     const auto fill_state = machine.memory_.system_bus().has_coherence()
                                                 ? simrv::memory::mesi_for(timed.payload.cap)
                                                 : simrv::memory::MesiState::Exclusive;
-                    icache.insert(h_line_base, timed.line_data.data(), fill_state);
+                    const simrv::xlen::VirtAddr h_line_vaddr{
+                        vaddr.raw() & ~static_cast<simrv::xlen::Address>(icache.line_mask())};
+                    icache.insert(h_line_vaddr, h_line_base, timed.line_data.data(), fill_state);
                     release_instruction_eviction(machine, *this);
                     machine.memory_.system_bus().grant_ack(
                         simrv::memory::TlChannelE{.sink = timed.payload.sink});
@@ -742,7 +751,10 @@ void CPU::fetch_read_instruction_word(Machine& machine) {
                 ctx.pending_tval = vaddr.raw();
                 return std::nullopt;
             }
-            icache.insert(h_line_base, line_data.data(), simrv::memory::mesi_for(resp.cap));
+            const simrv::xlen::VirtAddr h_line_vaddr{
+                vaddr.raw() & ~static_cast<simrv::xlen::Address>(icache.line_mask())};
+            icache.insert(h_line_vaddr, h_line_base, line_data.data(),
+                          simrv::memory::mesi_for(resp.cap));
             release_instruction_eviction(machine, *this);
             machine.memory_.system_bus().grant_ack(simrv::memory::TlChannelE{.sink = resp.sink});
             const auto byte_offset = static_cast<size_t>(paddr.raw() - h_line_base.raw());

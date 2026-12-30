@@ -519,10 +519,6 @@ auto parse_file_options(std::string_view arg, std::span<char* const> args, std::
         auto value = next_argument(args, i, arg);
         if (!value) return std::unexpected(value.error());
         options.fn_archtrace = std::string(*value);
-        if (!options.execution_mode_explicit) {
-            options.execution_mode = RequestedExecutionMode::Detailed;
-            options.execution_mode_explicit = true;
-        }
         return true;
     }
     if (option_id == "--log-file") {
@@ -577,8 +573,6 @@ auto parse_execution_options(std::string_view arg, std::span<char* const> args, 
         options.trace_enabled = true;
         options.trace_begin = 0;
         options.trace_end = std::numeric_limits<simrv::xlen::Counter>::max();
-        options.execution_mode = RequestedExecutionMode::Detailed;
-        options.execution_mode_explicit = true;
         return true;
     }
     if (option_id == "--trace-pc-range") {
@@ -719,29 +713,31 @@ auto parse_mode_options(std::string_view arg, std::span<char* const> args, std::
         return true;
     }
     if (option_id == "--ca") {
-        result.options.execution_mode = RequestedExecutionMode::CycleAccurate;
+        result.options.execution_mode = simrv::core::ExecutionMode::CycleAccurate;
         result.options.execution_mode_explicit = true;
         return true;
     }
     if (option_id == "--ia") {
-        result.options.execution_mode = RequestedExecutionMode::Fast;
+        result.options.execution_mode = simrv::core::ExecutionMode::InstructionAccurate;
         result.options.execution_mode_explicit = true;
+        return true;
+    }
+    if (option_id == "--detailed") {
+        result.options.detailed = true;
         return true;
     }
     if (option_id == "--mode") {
         auto value = next_argument(args, i, arg);
         if (!value) return std::unexpected(value.error());
-        if (*value == "fast") {
-            result.options.execution_mode = RequestedExecutionMode::Fast;
-        } else if (*value == "detailed") {
-            result.options.execution_mode = RequestedExecutionMode::Detailed;
-        } else if (*value == "cycle-accurate") {
-            result.options.execution_mode = RequestedExecutionMode::CycleAccurate;
-        } else {
+        const auto parsed = simrv::core::parse_execution_mode(*value);
+        if (!parsed) {
             return std::unexpected(std::format(
-                "unsupported execution mode '{}' (supported: fast, detailed, cycle-accurate)",
+                "unsupported execution mode '{}' (supported: instruction-accurate, cycle-accurate; "
+                "aliases: ia, ca, fast, detailed)",
                 *value));
         }
+        result.options.execution_mode = parsed->mode;
+        if (parsed->detailed) result.options.detailed = true;
         result.options.execution_mode_explicit = true;
         return true;
     }
@@ -1254,8 +1250,9 @@ auto parse_command_line(std::span<char* const> args) -> std::expected<ParseResul
             continue;
         }
         // First positional argument encountered
-        if (s == "run" || s == "bench" || s == "mission" || s == "disk" || s == "scaffold" ||
-            s == "config" || s == "explain" || s == "doctor" || s == "completion" || s == "help") {
+        if (s == "run" || s == "bench" || s == "profile" || s == "mission" || s == "disk" ||
+            s == "scaffold" || s == "config" || s == "explain" || s == "doctor" ||
+            s == "completion" || s == "help") {
             subcmd_pos = i;
             subcmd = s;
         }
@@ -1265,6 +1262,42 @@ auto parse_command_line(std::span<char* const> args) -> std::expected<ParseResul
     if (subcmd_pos != 0) {
         if (subcmd == "doctor") {
             result.action = CliAction::Doctor;
+            return result;
+        }
+        if (subcmd == "profile") {
+            std::string adapter;
+            std::string output;
+            size_t separator = expanded_strings.size();
+            for (size_t i = subcmd_pos + 1; i < expanded_strings.size(); ++i) {
+                if (expanded_strings[i] == "--") {
+                    separator = i;
+                    break;
+                }
+                if (expanded_strings[i] == "--adapter" && i + 1 < expanded_strings.size()) {
+                    adapter = expanded_strings[++i];
+                } else if (expanded_strings[i] == "--output" && i + 1 < expanded_strings.size()) {
+                    output = expanded_strings[++i];
+                } else {
+                    return std::unexpected(std::format(
+                        "unknown profile option '{}'; use --adapter perf|callgrind --output FILE "
+                        "-- <simrv arguments>",
+                        expanded_strings[i]));
+                }
+            }
+            if (adapter != "perf" && adapter != "callgrind") {
+                return std::unexpected("profile requires --adapter perf or --adapter callgrind");
+            }
+            if (output.empty() || output == "-") {
+                return std::unexpected("profile requires --output FILE");
+            }
+            if (separator == expanded_strings.size() || separator + 1 == expanded_strings.size()) {
+                return std::unexpected("profile requires simulator arguments after '--'");
+            }
+            result.action = CliAction::HostProfile;
+            result.options.host_profile_adapter = std::move(adapter);
+            result.options.host_profile_output = std::move(output);
+            result.options.host_profile_arguments.assign(expanded_strings.begin() + separator + 1,
+                                                         expanded_strings.end());
             return result;
         }
         if (subcmd == "completion")
@@ -1536,32 +1569,16 @@ auto parse_command_line(std::span<char* const> args) -> std::expected<ParseResul
 }
 
 auto resolve_runtime_profile(const RuntimeOptions& options) -> simrv::core::RuntimeProfile {
-    using simrv::core::ExecutionEngine;
-    using simrv::core::InteractionMode;
-    simrv::core::RuntimeProfile profile{};
-    profile.interaction = options.tuimode ? InteractionMode::Tui : InteractionMode::Cli;
-    if (!options.execution_mode_explicit) {
-        profile.engine = options.tuimode ? ExecutionEngine::InstructionObservable
-                                         : ExecutionEngine::InstructionFast;
-    } else {
-        switch (options.execution_mode) {
-            case RequestedExecutionMode::Fast:
-                profile.engine = ExecutionEngine::InstructionFast;
-                break;
-            case RequestedExecutionMode::Detailed:
-                profile.engine = ExecutionEngine::InstructionObservable;
-                break;
-            case RequestedExecutionMode::CycleAccurate:
-                profile.engine =
-                    options.tuimode ? ExecutionEngine::CycleObservable : ExecutionEngine::CycleFast;
-                break;
-        }
-    }
-    profile.tracing = options.bp_trace || options.trace_enabled ||
-                      options.trace_begin != std::numeric_limits<simrv::xlen::Counter>::max();
-    profile.lockstep = options.lockstep_mode;
-    profile.gdb = options.gdb_mode;
-    return profile;
+    return simrv::core::RuntimeProfile{
+        .mode = options.execution_mode,
+        .interaction =
+            options.tuimode ? simrv::core::InteractionMode::Tui : simrv::core::InteractionMode::Cli,
+        .detailed = options.detailed,
+        .tracing = options.bp_trace || options.trace_enabled || !options.fn_archtrace.empty() ||
+                   options.trace_begin != std::numeric_limits<simrv::xlen::Counter>::max(),
+        .lockstep = options.lockstep_mode,
+        .gdb = options.gdb_mode,
+    };
 }
 
 auto RuntimeOptions::to_machine_config() const -> simrv::core::MachineConfig {
@@ -1933,7 +1950,11 @@ auto cli_help_sections() -> const std::vector<HelpSection>& {
               {.option = "--no-realtime",
                .description = "Disable real-time pacing and run at maximum speed."},
               {.option = "--mode <MODE>",
-               .description = "Select fast, detailed, or cycle-accurate execution."},
+               .description =
+                   "Select instruction-accurate (ia, fast) or cycle-accurate (ca) execution."},
+              {.option = "--detailed",
+               .description =
+                   "Disable instruction-accurate fast-batching (per-instruction dispatch)."},
               {.option = "--pipeline <TYPE>",
                .description =
                    "Select the CA pipeline: 2stage, 3stage, 5stage (default), 6stage-issue, "
@@ -2215,6 +2236,8 @@ auto cli_short_flag_takes_argument(char c) -> bool {
     };
     const CommandHelp commands[] = {
         {"run [IMAGE]", "Execute a RISC-V ELF or OS image (default)"},
+        {"profile --adapter perf|callgrind --output FILE -- ARGS",
+         "Run SimRV under a host CPU profiler"},
         {"mission <FILE>", "Load classroom guidance for the interactive TUI"},
         {"config export-soc <PRESET> [FILE]", "Export the normalized SoC registry as JSON"},
         {"explain <QUERY>", "Explain an instruction, ISA extension, or architecture profile"},

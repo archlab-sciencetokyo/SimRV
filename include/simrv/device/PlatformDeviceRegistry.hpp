@@ -9,6 +9,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "simrv/core/SoCConfig.hpp"
 #include "simrv/device/SerialDevice.hpp"
@@ -85,6 +86,17 @@ class PlatformDeviceRegistry final {
         return compatible_entries_.contains(compatible);
     }
 
+    [[nodiscard]] auto has_loaded_plugin_path(const std::string& canonical_path) const -> bool {
+        std::lock_guard lock(mutex_);
+        return loaded_plugin_paths_.contains(canonical_path);
+    }
+
+    void record_loaded_plugin_path(std::string canonical_path) {
+        if (canonical_path.empty()) return;
+        std::lock_guard lock(mutex_);
+        loaded_plugin_paths_.insert(std::move(canonical_path));
+    }
+
     /** Construct a registered device, or return null when no factory owns this compatible. */
     auto create_mmio(simrv::core::Machine& machine,
                      const simrv::core::SoCDeviceConfig& config) const
@@ -119,6 +131,7 @@ class PlatformDeviceRegistry final {
     std::unordered_map<simrv::core::SoCDeviceKind, CustomMmioFactory> kind_entries_;
     std::unordered_map<std::string, CustomMmioFactory> compatible_entries_;
     std::unordered_map<std::string, SerialDeviceFactory> serial_entries_;
+    std::unordered_set<std::string> loaded_plugin_paths_;
 };
 
 }  // namespace simrv::device

@@ -190,11 +190,17 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
     auto trap_at_retirement = [&](CycleInstructionSlot& slot) {
         const auto cause = slot.context.pending_exception.value_or(ExceptionCode::MisalignedFetch);
         const auto tval = slot.context.pending_tval;
+        const auto htval = slot.context.pending_htval;
+        const auto htinst = slot.context.pending_htinst;
+        const bool hv_mem_fault = slot.context.hypervisor_memory_access_fault;
         state_.pc = slot.context.cpc;
         cancel_port(simrv::memory::TlPort::Instruction);
         cancel_port(simrv::memory::TlPort::Data);
         pipe.reset();
         ca_state.reset_instruction();
+        pipeline_context.pending_htval = htval;
+        pipeline_context.pending_htinst = htinst;
+        pipeline_context.hypervisor_memory_access_fault = hv_mem_fault;
         raise_exception(static_cast<simrv::xlen::TrapCause>(cause), tval);
         pipe.fetch_pc = state_.pc;
         pipe.initialized = true;
@@ -224,6 +230,7 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                     fetch_operands(machine);
                     if (active_context().pending_exception.has_value()) return false;
                     if (!execute_stage(machine)) return false;
+                    if (ca_state.waiting_for_interconnect) return false;
                     writeback->executed = true;
                     if (writeback->context.traits.is_mem_load || writeback->context.traits.is_cfu ||
                         is_store_conditional(writeback->context)) {
@@ -276,15 +283,20 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                             .prediction = writeback->prediction,
                         };
                         branch_predictor.update(feedback);
+                        const bool jalr_unresolved =
+                            (writeback->context.opcode == isa::Opcode::Jalr &&
+                             !writeback->prediction.btb_hit && !writeback->prediction.ras_hit);
                         const bool dir_mispredict =
                             (writeback->context.tkn != writeback->prediction.predicted_taken);
                         const bool target_mispredict =
                             writeback->context.tkn &&
                             (target != writeback->prediction.predicted_target);
                         trace_branch(writeback->context, writeback->prediction, target,
-                                     dir_mispredict || target_mispredict);
-                        if (dir_mispredict || target_mispredict) {
-                            record_hpm_event(HpmEvent::BranchMispredict);
+                                     dir_mispredict || target_mispredict || jalr_unresolved);
+                        if (dir_mispredict || target_mispredict || jalr_unresolved) {
+                            if (dir_mispredict || target_mispredict) {
+                                record_hpm_event(HpmEvent::BranchMispredict);
+                            }
                             branch_predictor.restore_speculation(writeback->prediction);
                             pipe.fetch->invalidate();
                             pipe.control_flush = true;
@@ -297,6 +309,7 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                     }
                 }
             }
+            if (!ready && ca_state.waiting_for_interconnect) return;
             if (ready && (Spec.memory_stages == 0 || writeback->serializing) &&
                 !writeback->memory_complete) {
                 const auto misses_before = dcache.miss_count();
@@ -329,10 +342,11 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                 return;
             }
             const bool was_serializing = writeback->serializing;
+            bool trapped_at_commit = false;
             if (simrv::compiler::likely(!was_serializing && !writeback->context.traits.writes_fp &&
                                         writeback->context.opcode != isa::Opcode::System &&
                                         !writeback->context.pending_exception.has_value() &&
-                                        (state_.mip & state_.mie) == 0 &&
+                                        !has_potential_pending_interrupt() &&
                                         !machine.instruction_mix_enabled())) {
                 account_retirement();
                 if (writeback->wb_valid) {
@@ -342,12 +356,14 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                     ++e_ccount;
                 }
             } else {
+                const uint64_t trap_epoch_before = trap_epoch_;
                 const bool retired = run_with_context(
                     *writeback, [&] { return writeback_stage(machine) && commit_stage(machine); });
                 if (!retired) {
                     trap_at_retirement(*writeback);
                     return;
                 }
+                trapped_at_commit = !was_serializing && (trap_epoch_ != trap_epoch_before);
             }
             if (ca_state.host_write_pending && ca_state.host_write_remaining == 0) {
                 const auto value = ca_state.pending_host_value;
@@ -368,7 +384,27 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
             writeback->invalidate();
             pipe.retired_this_cycle = true;
             ca_state.retired_this_cycle = true;
-            if (is_wfi && (state_.mip & state_.mie) == 0) {
+            if (trapped_at_commit) {
+                if (retain_retired_slot) {
+                    const auto retired_copy = *pipe.retired;
+                    cancel_port(simrv::memory::TlPort::Instruction);
+                    cancel_port(simrv::memory::TlPort::Data);
+                    pipe.reset();
+                    *pipe.retired = retired_copy;
+                } else {
+                    cancel_port(simrv::memory::TlPort::Instruction);
+                    cancel_port(simrv::memory::TlPort::Data);
+                    pipe.reset();
+                }
+                ca_state.reset_instruction();
+                pipe.retired_this_cycle = true;
+                ca_state.retired_this_cycle = true;
+                pipe.fetch_pc = state_.pc;
+                pipe.initialized = true;
+                return;
+            }
+            if (is_wfi && (state_.mip & state_.mie) == 0 &&
+                (machine.num_harts() > 1 || state_.mie != 0)) {
                 wfi_quiescent_ = true;
             }
             if (was_serializing) {
@@ -580,16 +616,22 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                         };
                         branch_predictor.update(feedback);
 
+                        const bool jalr_unresolved =
+                            (execute->context.opcode == isa::Opcode::Jalr &&
+                             !execute->prediction.btb_hit && !execute->prediction.ras_hit);
                         const bool dir_mispredict =
                             (execute->context.tkn != execute->prediction.predicted_taken);
                         const bool target_mispredict =
                             execute->context.tkn &&
                             (target != execute->prediction.predicted_target);
-                        const bool mispredict = dir_mispredict || target_mispredict;
+                        const bool mispredict =
+                            dir_mispredict || target_mispredict || jalr_unresolved;
                         trace_branch(execute->context, execute->prediction, target, mispredict);
 
                         if (mispredict) {
-                            record_hpm_event(HpmEvent::BranchMispredict);
+                            if (dir_mispredict || target_mispredict) {
+                                record_hpm_event(HpmEvent::BranchMispredict);
+                            }
                             branch_predictor.restore_speculation(execute->prediction);
                             flush_to(target);
                         }
@@ -714,16 +756,22 @@ void CPU::run_ca_pipeline_cycle_impl(Machine& machine) {
                             };
                             branch_predictor.update(feedback);
 
+                            const bool jalr_unresolved =
+                                (decode->context.opcode == isa::Opcode::Jalr &&
+                                 !decode->prediction.btb_hit && !decode->prediction.ras_hit);
                             const bool dir_mispredict =
                                 (decode->context.tkn != decode->prediction.predicted_taken);
                             const bool target_mispredict =
                                 decode->context.tkn &&
                                 (target != decode->prediction.predicted_target);
-                            const bool mispredict = dir_mispredict || target_mispredict;
+                            const bool mispredict =
+                                dir_mispredict || target_mispredict || jalr_unresolved;
                             trace_branch(decode->context, decode->prediction, target, mispredict);
 
                             if (mispredict) {
-                                record_hpm_event(HpmEvent::BranchMispredict);
+                                if (dir_mispredict || target_mispredict) {
+                                    record_hpm_event(HpmEvent::BranchMispredict);
+                                }
                                 branch_predictor.restore_speculation(decode->prediction);
                                 // The resolving instruction itself occupies the combined ID/EX
                                 // stage. Only the younger fetch-stage instruction is squashed.

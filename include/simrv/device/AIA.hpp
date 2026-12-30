@@ -55,6 +55,9 @@ class Imsic : public memory::MmioDevice {
     // Trigger an MSI interrupt message on a specific hart
     void trigger_msi(simrv::xlen::HartId hart_idx, simrv::xlen::InterruptSourceId interrupt_id);
 
+    // Read (and optionally atomically claim/clear) the highest-priority pending+enabled interrupt
+    [[nodiscard]] auto claim_top_ei(simrv::xlen::HartId hart_idx, bool clear) -> simrv::xlen::Word;
+
     // Recalculate pending & enabled interrupts against threshold and update CPU mip
     void update_hart(simrv::xlen::HartId hart_idx);
 
@@ -88,6 +91,7 @@ class Aplic : public memory::MmioDevice {
     ~Aplic() override = default;
 
     void set_sink(simrv::core::IInterruptController* sink) noexcept { sink_ = sink; }
+    void set_child(Aplic* child) noexcept { child_ = child; }
     void set_act_test_hooks(bool enabled) noexcept { act_test_hooks_ = enabled; }
 
     [[nodiscard]] auto name() const -> const char* override {
@@ -113,14 +117,25 @@ class Aplic : public memory::MmioDevice {
     simrv::xlen::PhysAddr base_addr_{};
     simrv::xlen::Address size_{0};
     Imsic* imsic_{nullptr};
+    Aplic* child_{nullptr};
 
-    uint32_t domaincfg_{0};  // bit 2: DM (0=Direct, 1=MSI), bit 8: IE
+    uint32_t domaincfg_{0x80000100U};  // bit 31: RO 1, bit 2: DM (0=Direct, 1=MSI), bit 8: IE
     uint64_t mmsiaddrcfg_{0};
     uint64_t smsiaddrcfg_{0};
+
+    struct IdcState {
+        uint32_t idelivery{0};
+        uint32_t iforce{0};
+        uint32_t ithreshold{0};
+        bool configured{false};
+    };
+
+    [[nodiscard]] auto compute_topi(size_t hart_idx, bool claim) -> uint32_t;
 
     std::array<uint32_t, kMaxSources> sourcecfg_{};
     std::array<uint32_t, kMaxSources> target_{};
     std::array<bool, kMaxSources> input_wires_{};
+    std::array<IdcState, Imsic::kMaxHarts> idcs_{};
 
     uint64_t pending_{0};  // Bits 1..63
     uint64_t enabled_{0};  // Bits 1..63

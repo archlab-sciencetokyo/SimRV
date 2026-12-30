@@ -21,6 +21,7 @@
 #include "simrv/device/InputDevice.hpp"
 #include "simrv/device/Uart.hpp"
 #include "simrv/memory/MemorySubsystem.hpp"
+#include "simrv/util/ExtensionPaths.hpp"
 
 namespace simrv::device {
 
@@ -133,16 +134,101 @@ class ExternalSerialAdapter final : public Uart {
     ExternalMmioDevice mmio_;
 };
 
-class ExternalFramebufferAdapter : public ExternalMmioDevice, public FramebufferDevice {
+template <bool HasFb, bool HasInput>
+class ExternalCapabilityDevice;
+
+template <>
+class ExternalCapabilityDevice<true, false> final : public ExternalMmioDevice,
+                                                    public FramebufferDevice {
    public:
-    ExternalFramebufferAdapter(const SimRvExternalDevice* dev,
-                               const SimRvExternalFramebufferDevice* fb, void* ctx,
-                               std::string name, simrv::xlen::PhysAddr base,
-                               simrv::xlen::Address size, simrv::core::Machine& machine,
-                               std::shared_ptr<void> plugin_handle = nullptr)
+    ExternalCapabilityDevice(const SimRvExternalDevice* dev,
+                             const SimRvExternalFramebufferDevice* fb,
+                             const SimRvExternalInputDevice*, void* ctx, std::string name,
+                             simrv::xlen::PhysAddr base, simrv::xlen::Address size,
+                             simrv::core::Machine& machine,
+                             std::shared_ptr<void> plugin_handle = nullptr)
         : ExternalMmioDevice(dev, ctx, std::move(name), base, size, machine, false,
                              std::move(plugin_handle)),
           fb_(fb),
+          ctx_(ctx) {}
+
+    [[nodiscard]] auto framebuffer_geometry() const noexcept
+        -> simrv::core::FramebufferConfig override {
+        return read_fb_geometry(fb_, ctx_);
+    }
+    [[nodiscard]] auto framebuffer_data() const noexcept -> std::span<const uint8_t> override {
+        return read_fb_data(fb_, ctx_);
+    }
+    [[nodiscard]] auto frame_id() const noexcept -> uint64_t override {
+        return (fb_ && fb_->get_frame_id) ? fb_->get_frame_id(ctx_) : 0;
+    }
+
+   private:
+    static auto read_fb_geometry(const SimRvExternalFramebufferDevice* fb, void* ctx) noexcept
+        -> simrv::core::FramebufferConfig {
+        simrv::core::FramebufferConfig cfg{};
+        if (!fb || !fb->get_info) return cfg;
+        SimRvFramebufferInfo info{};
+        if (fb->get_info(ctx, &info) != 0) return cfg;
+        cfg.width = info.width;
+        cfg.height = info.height;
+        cfg.stride = info.stride;
+        cfg.bpp = info.bpp;
+        cfg.format = (info.format == SIMRV_FB_FORMAT_R5G6B5)
+                         ? simrv::core::FramebufferFormat::R5G6B5
+                         : simrv::core::FramebufferFormat::A8R8G8B8;
+        return cfg;
+    }
+    static auto read_fb_data(const SimRvExternalFramebufferDevice* fb, void* ctx) noexcept
+        -> std::span<const uint8_t> {
+        if (!fb || !fb->get_buffer) return {};
+        size_t size = 0;
+        const void* ptr = fb->get_buffer(ctx, &size);
+        if (!ptr || size == 0) return {};
+        return {static_cast<const uint8_t*>(ptr), size};
+    }
+
+    const SimRvExternalFramebufferDevice* fb_;
+    void* ctx_;
+};
+
+template <>
+class ExternalCapabilityDevice<false, true> final : public ExternalMmioDevice, public InputDevice {
+   public:
+    ExternalCapabilityDevice(const SimRvExternalDevice* dev, const SimRvExternalFramebufferDevice*,
+                             const SimRvExternalInputDevice* input, void* ctx, std::string name,
+                             simrv::xlen::PhysAddr base, simrv::xlen::Address size,
+                             simrv::core::Machine& machine,
+                             std::shared_ptr<void> plugin_handle = nullptr)
+        : ExternalMmioDevice(dev, ctx, std::move(name), base, size, machine, false,
+                             std::move(plugin_handle)),
+          input_(input),
+          ctx_(ctx) {}
+
+    void send_key(uint16_t code, bool pressed) override {
+        if (input_ && input_->send_key) input_->send_key(ctx_, code, pressed ? 1 : 0);
+    }
+
+   private:
+    const SimRvExternalInputDevice* input_;
+    void* ctx_;
+};
+
+template <>
+class ExternalCapabilityDevice<true, true> final : public ExternalMmioDevice,
+                                                   public FramebufferDevice,
+                                                   public InputDevice {
+   public:
+    ExternalCapabilityDevice(const SimRvExternalDevice* dev,
+                             const SimRvExternalFramebufferDevice* fb,
+                             const SimRvExternalInputDevice* input, void* ctx, std::string name,
+                             simrv::xlen::PhysAddr base, simrv::xlen::Address size,
+                             simrv::core::Machine& machine,
+                             std::shared_ptr<void> plugin_handle = nullptr)
+        : ExternalMmioDevice(dev, ctx, std::move(name), base, size, machine, false,
+                             std::move(plugin_handle)),
+          fb_(fb),
+          input_(input),
           ctx_(ctx) {}
 
     [[nodiscard]] auto framebuffer_geometry() const noexcept
@@ -160,7 +246,6 @@ class ExternalFramebufferAdapter : public ExternalMmioDevice, public Framebuffer
                          : simrv::core::FramebufferFormat::A8R8G8B8;
         return cfg;
     }
-
     [[nodiscard]] auto framebuffer_data() const noexcept -> std::span<const uint8_t> override {
         if (!fb_ || !fb_->get_buffer) return {};
         size_t size = 0;
@@ -168,59 +253,15 @@ class ExternalFramebufferAdapter : public ExternalMmioDevice, public Framebuffer
         if (!ptr || size == 0) return {};
         return {static_cast<const uint8_t*>(ptr), size};
     }
-
     [[nodiscard]] auto frame_id() const noexcept -> uint64_t override {
         return (fb_ && fb_->get_frame_id) ? fb_->get_frame_id(ctx_) : 0;
+    }
+    void send_key(uint16_t code, bool pressed) override {
+        if (input_ && input_->send_key) input_->send_key(ctx_, code, pressed ? 1 : 0);
     }
 
    private:
     const SimRvExternalFramebufferDevice* fb_;
-    void* ctx_;
-};
-
-class ExternalFramebufferInputAdapter final : public ExternalFramebufferAdapter,
-                                              public InputDevice {
-   public:
-    ExternalFramebufferInputAdapter(const SimRvExternalDevice* dev,
-                                    const SimRvExternalFramebufferDevice* framebuffer,
-                                    const SimRvExternalInputDevice* input, void* ctx,
-                                    std::string name, simrv::xlen::PhysAddr base,
-                                    simrv::xlen::Address size, simrv::core::Machine& machine,
-                                    std::shared_ptr<void> plugin_handle = nullptr)
-        : ExternalFramebufferAdapter(dev, framebuffer, ctx, std::move(name), base, size, machine,
-                                     std::move(plugin_handle)),
-          input_(input),
-          ctx_(ctx) {}
-
-    void send_key(uint16_t code, bool pressed) override {
-        if (input_ != nullptr && input_->send_key != nullptr) {
-            input_->send_key(ctx_, code, pressed ? 1 : 0);
-        }
-    }
-
-   private:
-    const SimRvExternalInputDevice* input_;
-    void* ctx_;
-};
-
-class ExternalInputAdapter final : public ExternalMmioDevice, public InputDevice {
-   public:
-    ExternalInputAdapter(const SimRvExternalDevice* dev, const SimRvExternalInputDevice* input,
-                         void* ctx, std::string name, simrv::xlen::PhysAddr base,
-                         simrv::xlen::Address size, simrv::core::Machine& machine,
-                         std::shared_ptr<void> plugin_handle = nullptr)
-        : ExternalMmioDevice(dev, ctx, std::move(name), base, size, machine, false,
-                             std::move(plugin_handle)),
-          input_(input),
-          ctx_(ctx) {}
-
-    void send_key(uint16_t code, bool pressed) override {
-        if (input_ && input_->send_key) {
-            input_->send_key(ctx_, code, pressed ? 1 : 0);
-        }
-    }
-
-   private:
     const SimRvExternalInputDevice* input_;
     void* ctx_;
 };
@@ -357,7 +398,29 @@ auto ExternalMmioDevice::handle_request(const memory::TlChannelA& req, memory::T
     } else if (req.opcode == memory::TlOpcodeA::PutFullData ||
                req.opcode == memory::TlOpcodeA::PutPartialData) {
         resp.opcode = memory::TlOpcodeD::AccessAck;
-        resp.denied = !desc_->write || desc_->write(ctx_, offset, bytes, req.data & mask) != 0;
+        if (!desc_->write) {
+            resp.denied = true;
+            return true;
+        }
+        const auto natural_mask = memory::TlChannelA::compute_mask(req.size, req.address);
+        if (req.opcode == memory::TlOpcodeA::PutPartialData && req.mask != natural_mask) {
+            if ((req.mask & ~natural_mask) != 0) {
+                resp.denied = true;
+                return true;
+            }
+            const unsigned lane =
+                static_cast<unsigned>(req.address.raw() & (memory::kTlBeatBytes - 1U));
+            for (uint32_t i = 0; i < bytes; ++i) {
+                if ((req.mask & (1U << (lane + i))) != 0) {
+                    if (desc_->write(ctx_, offset + i, 1, (req.data >> (i * 8U)) & 0xffU) != 0) {
+                        resp.denied = true;
+                        break;
+                    }
+                }
+            }
+            return true;
+        }
+        resp.denied = desc_->write(ctx_, offset, bytes, req.data & mask) != 0;
     } else {
         resp.denied = true;
         return false;
@@ -418,82 +481,16 @@ void ExternalMmioDevice::write64(simrv::memory::MmioOffset offset, simrv::memory
     write_region(offset, 8, val);
 }
 
-auto resolve_device_plugin_path(std::string_view name_or_path) -> std::optional<std::string> {
-    if (name_or_path.empty()) return std::nullopt;
-
-    namespace fs = std::filesystem;
-    std::error_code ec;
-
-    if (fs::exists(name_or_path, ec) && !fs::is_directory(name_or_path, ec)) {
-        return fs::canonical(name_or_path, ec).string();
-    }
-
-    std::vector<std::string> candidates;
-    const std::string base(name_or_path);
-    candidates.push_back(base);
-    const std::vector<std::string> exts = {".so", ".dylib"};
-    for (const auto& ext : exts) {
-        if (!base.ends_with(ext)) {
-            candidates.push_back(base + ext);
-            candidates.push_back("lib" + base + ext);
-            candidates.push_back("libsimrv-" + base + ext);
-            if (const auto separator = base.find('-'); separator != std::string::npos) {
-                const auto suffix = base.substr(separator + 1);
-                candidates.push_back("libsimrv-" + suffix + ext);
-                candidates.push_back("lib" + suffix + ext);
-            }
-        }
-    }
-    std::vector<fs::path> dirs;
-    const fs::path cwd = fs::current_path(ec);
-    dirs.push_back(cwd / "plugins");
-    dirs.push_back(cwd);
-
-    if (fs::exists("/proc/self/exe", ec)) {
-        const auto exe_path = fs::read_symlink("/proc/self/exe", ec);
-        const auto exe_dir = exe_path.parent_path();
-        dirs.push_back(exe_dir / "plugins");
-        dirs.push_back(exe_dir);
-        dirs.push_back(exe_dir.parent_path() / "plugins");
-        dirs.push_back(exe_dir.parent_path() / "lib" / "simrv" / "plugins");
-        dirs.push_back(exe_dir.parent_path() / "lib64" / "simrv" / "plugins");
-    }
-
-    dirs.push_back(cwd / "build/rv64-release/plugins");
-    dirs.push_back(cwd / "build/rv64-release");
-    dirs.push_back(cwd / "build/rv32-release/plugins");
-    dirs.push_back(cwd / "build/rv32-release");
-
-    if (const char* env_path = std::getenv("SIMRV_PLUGIN_PATH");
-        env_path != nullptr && *env_path != '\0') {
-        std::string_view sv(env_path);
-        size_t start = 0;
-        while (start < sv.size()) {
-            size_t end = sv.find(':', start);
-            if (end == std::string_view::npos) end = sv.size();
-            dirs.emplace_back(std::string(sv.substr(start, end - start)));
-            start = end + 1;
-        }
-    }
-
-    dirs.emplace_back("/usr/local/lib/simrv/plugins");
-    dirs.emplace_back("/usr/lib/simrv/plugins");
-
-    for (const auto& dir : dirs) {
-        if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
-        for (const auto& candidate : candidates) {
-            const auto target = dir / candidate;
-            if (fs::exists(target, ec) && !fs::is_directory(target, ec)) {
-                return fs::canonical(target, ec).string();
-            }
-        }
-    }
-
-    return std::nullopt;
+auto resolve_device_plugin_path(std::string_view name_or_path,
+                                const std::filesystem::path& config_dir)
+    -> std::optional<std::string> {
+    return simrv::util::resolve_extension_path(name_or_path, simrv::util::ExtensionKind::Device,
+                                               config_dir)
+        .resolved_path;
 }
 
-auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceRegistry& registry)
-    -> bool {
+auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceRegistry& registry,
+                                 const std::filesystem::path& config_dir) -> bool {
     std::string raw_target;
     std::string args;
     if (const auto eq = path_and_args.find('='); eq != std::string_view::npos) {
@@ -503,12 +500,21 @@ auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceR
         raw_target = std::string(path_and_args);
     }
 
-    const auto resolved = resolve_device_plugin_path(raw_target);
-    const std::string path = resolved ? *resolved : raw_target;
+    const auto search = simrv::util::resolve_extension_path(
+        raw_target, simrv::util::ExtensionKind::Device, config_dir);
+    if (!search.resolved_path) {
+        simrv::log::error("{}", simrv::util::format_extension_not_found(raw_target, search));
+        return false;
+    }
+    const std::string path = *search.resolved_path;
+    if (registry.has_loaded_plugin_path(path)) {
+        simrv::log::warn("Skipping duplicate external device plugin '{}'", path);
+        return true;
+    }
 
     void* raw_handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (raw_handle == nullptr) {
-        simrv::log::error("Failed to load external device plugin '{}': {}", raw_target, dlerror());
+        simrv::log::error("Failed to load external device plugin '{}': {}", path, dlerror());
         return false;
     }
     std::shared_ptr<void> handle(raw_handle, [](void* h) noexcept {
@@ -610,16 +616,16 @@ auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceR
         const auto dev_name = !config.name.empty() ? config.name : name;
         const auto physical_base = simrv::xlen::PhysAddr{static_cast<simrv::xlen::Address>(base)};
         if (fb && input) {
-            return std::make_unique<ExternalFramebufferInputAdapter>(
+            return std::make_unique<ExternalCapabilityDevice<true, true>>(
                 dev, fb, input, ctx, dev_name, physical_base, size, machine, handle);
         }
         if (fb) {
-            return std::make_unique<ExternalFramebufferAdapter>(
-                dev, fb, ctx, dev_name, physical_base, size, machine, handle);
+            return std::make_unique<ExternalCapabilityDevice<true, false>>(
+                dev, fb, nullptr, ctx, dev_name, physical_base, size, machine, handle);
         }
         if (input) {
-            return std::make_unique<ExternalInputAdapter>(dev, input, ctx, dev_name, physical_base,
-                                                          size, machine, handle);
+            return std::make_unique<ExternalCapabilityDevice<false, true>>(
+                dev, nullptr, input, ctx, dev_name, physical_base, size, machine, handle);
         }
         return std::make_unique<ExternalMmioDevice>(dev, ctx, dev_name, physical_base, size,
                                                     machine, false, handle);
@@ -634,6 +640,7 @@ auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceR
         simrv::log::error("Duplicate or invalid device plugin compatible '{}'", compatible);
         return false;
     }
+    registry.record_loaded_plugin_path(path);
     return true;
 }
 

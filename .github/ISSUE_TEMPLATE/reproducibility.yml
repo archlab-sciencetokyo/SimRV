@@ -1,7 +1,7 @@
 name: Reproducibility problem
 description: Report when a published result or experiment cannot be reproduced
 title: "[repro]: "
-labels: ["reproducibility"]
+labels: ["type:reproducibility"]
 body:
   - type: textarea
     attributes:

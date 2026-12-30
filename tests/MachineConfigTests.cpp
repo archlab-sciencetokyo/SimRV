@@ -18,6 +18,7 @@
 #include "simrv/core/MachineConfig.hpp"
 #include "simrv/core/PlatformTiming.hpp"
 #include "simrv/core/Telemetry.hpp"
+#include "simrv/debug/SpikeLockstep.hpp"
 #include "simrv/device/AIA.hpp"
 #include "simrv/device/Aclint.hpp"
 #include "simrv/device/Clint.hpp"
@@ -25,7 +26,6 @@
 #include "simrv/device/Uart.hpp"
 #include "simrv/device/pci/PcieRootComplex.hpp"
 #include "simrv/device/virtio/VirtioCore.hpp"
-#include "simrv/debug/SpikeLockstep.hpp"
 #include "simrv/memory/MemorySubsystem.hpp"
 #include "simrv/memory/Mmio.hpp"
 #include "simrv/memory/MmioRouter.hpp"
@@ -181,7 +181,7 @@ auto main() -> int {
         std::istringstream profile{
             "[smp]\n"
             "hart_count = 4\n"
-            "mode = cycle-oriented\n"
+            "mode = multi-threaded\n"
             "synchronization_quantum = 23\n"
             "[smp.cluster.0]\n"
             "harts = 0, 1\n"
@@ -200,6 +200,51 @@ auto main() -> int {
                "SoC profile parses and validates SMP clusters and shared cache topology");
         soc.smp.clusters[1].harts.pop_back();
         expect(!soc.smp.validate(), "SMP profile rejects incomplete cluster membership");
+
+        simrv::core::SoCConfig l2_128k{};
+        std::istringstream l2_128k_profile{
+            "[smp]\n"
+            "topology = \"1x1\"\n"
+            "[smp.cluster.0]\n"
+            "harts = \"0\"\n"
+            "l2_enabled = true\n"
+            "l2_capacity_bytes = 131072\n"
+            "l2_associativity = 4\n"
+            "l2_line_bytes = 16\n"};
+        expect(simrv::core::parse_soc_config_stream(l2_128k_profile, l2_128k) &&
+                   l2_128k.smp.validate().has_value(),
+               "SoC profile accepts 128 KiB cluster L2 cache with 16-byte lines");
+
+        simrv::pipeline::CpuModelConfig invalid_indexing_cfg{};
+        std::istringstream invalid_indexing_stream{
+            "[instruction_cache]\n"
+            "indexing = \"bogus\"\n"};
+        expect(!simrv::core::parse_cpu_config_stream(invalid_indexing_stream, invalid_indexing_cfg),
+               "CPU config parser rejects unknown cache indexing mode");
+
+        std::array<std::string, 9> profile_args_str = {"SimRV", "profile",  "--adapter",
+                                                       "perf",  "--output", "/tmp/test.perf",
+                                                       "--",    "--cli",    "guest.elf"};
+        std::array<char*, 9> profile_args{};
+        for (size_t i = 0; i < profile_args_str.size(); ++i) {
+            profile_args[i] = profile_args_str[i].data();
+        }
+        const auto parsed_profile = simrv::util::parse_command_line(profile_args);
+        expect(parsed_profile.has_value() &&
+                   parsed_profile->action == simrv::util::CliAction::HostProfile &&
+                   parsed_profile->options.host_profile_adapter == "perf" &&
+                   parsed_profile->options.host_profile_output == "/tmp/test.perf" &&
+                   parsed_profile->options.host_profile_arguments.size() == 2,
+               "CLI parser accepts simrv profile command");
+
+        std::array<std::string, 7> bad_profile_str = {"SimRV",    "profile", "--adapter", "bogus",
+                                                      "--output", "/tmp/x",  "--"};
+        std::array<char*, 7> bad_profile_args{};
+        for (size_t i = 0; i < bad_profile_str.size(); ++i) {
+            bad_profile_args[i] = bad_profile_str[i].data();
+        }
+        expect(!simrv::util::parse_command_line(bad_profile_args).has_value(),
+               "CLI parser rejects unknown profile adapter");
     }
     {
         std::vector<std::string> args_str = {"SimRV", "--config", "virt-mmio", "--harts",
@@ -530,9 +575,12 @@ auto main() -> int {
                                            trace_args_str[2].data(), trace_args_str[3].data(),
                                            trace_args_str[4].data()};
         auto parsed = simrv::util::parse_command_line(trace_args);
-        expect(parsed.has_value() && parsed->options.fn_archtrace == "trace.jsonl" &&
-                   parsed->options.execution_mode == simrv::util::RequestedExecutionMode::Detailed,
-               "--arch-trace selects detailed execution and retains its output path");
+        expect(
+            parsed.has_value() && parsed->options.fn_archtrace == "trace.jsonl" &&
+                parsed->options.execution_mode == simrv::core::ExecutionMode::InstructionAccurate &&
+                simrv::util::resolve_runtime_profile(parsed->options).tracing &&
+                !simrv::util::resolve_runtime_profile(parsed->options).allows_fast_batch(),
+            "--arch-trace preserves IA mode, enables tracing, and disables fast-batching");
         if (parsed) {
             const auto cfg = parsed->options.to_machine_config();
             expect(cfg.debug.architecture_trace_path == "trace.jsonl",
@@ -566,12 +614,13 @@ auto main() -> int {
             for (auto& arg : args) argv.push_back(arg.data());
             const auto parsed =
                 simrv::util::parse_command_line(std::span<char* const>{argv.data(), argv.size()});
-            expect(parsed.has_value() &&
-                       parsed->options.execution_mode ==
-                           simrv::util::RequestedExecutionMode::CycleAccurate &&
-                       simrv::util::resolve_runtime_profile(parsed->options).engine ==
-                           simrv::core::ExecutionEngine::CycleFast,
-                   message);
+            expect(
+                parsed.has_value() &&
+                    parsed->options.execution_mode == simrv::core::ExecutionMode::CycleAccurate &&
+                    simrv::util::resolve_runtime_profile(parsed->options).mode ==
+                        simrv::core::ExecutionMode::CycleAccurate &&
+                    simrv::util::resolve_runtime_profile(parsed->options).tracing,
+                message);
         };
         expect_cycle_trace_mode({"SimRV", "--mode", "cycle-accurate", "--arch-trace",
                                  "retire.jsonl", "-m", "guest.bin"},
@@ -579,6 +628,10 @@ auto main() -> int {
         expect_cycle_trace_mode({"SimRV", "--arch-trace", "retire.jsonl", "--mode",
                                  "cycle-accurate", "-m", "guest.bin"},
                                 "--arch-trace preserves a cycle-accurate mode specified after it");
+        expect_cycle_trace_mode({"SimRV", "--mode", "cycle-accurate", "--trace", "-m", "guest.bin"},
+                                "--trace preserves a cycle-accurate mode specified first");
+        expect_cycle_trace_mode({"SimRV", "--trace", "--mode", "cycle-accurate", "-m", "guest.bin"},
+                                "--trace preserves a cycle-accurate mode specified after it");
     }
     {
         std::array<std::string, 4> trace_flag_str = {"SimRV", "--trace", "-m", "guest.bin"};
@@ -672,7 +725,8 @@ auto main() -> int {
                "ambiguous --trace-pc is rejected directing to --trace-pc-range");
     }
     {
-        std::array<std::string, 5> config_str = {"SimRV", "--config", "virt-mmio", "-m", "guest.bin"};
+        std::array<std::string, 5> config_str = {"SimRV", "--config", "virt-mmio", "-m",
+                                                 "guest.bin"};
         std::array<char*, 5> config_args{};
         for (size_t i = 0; i < config_str.size(); ++i) config_args[i] = config_str[i].data();
         const auto parsed = simrv::util::parse_command_line(config_args);
@@ -1373,9 +1427,8 @@ auto main() -> int {
 
     {
         const auto profile = simrv::isa::parse_isa_spec("rv64gcbvh");
-        expect(profile.has_value() &&
-                   simrv::debug::spike_isa_string(profile->misa_bits) ==
-                       std::format("rv{}gcbvh", simrv::xlen::kXLenBits),
+        expect(profile.has_value() && simrv::debug::spike_isa_string(profile->misa_bits) ==
+                                          std::format("rv{}gcbvh", simrv::xlen::kXLenBits),
                "Spike ISA string uses canonical C/B/V/H ordering");
     }
 

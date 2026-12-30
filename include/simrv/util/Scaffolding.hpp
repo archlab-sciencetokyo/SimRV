@@ -40,6 +40,15 @@ auto scaffold_device_plugin_from_dtb(std::string_view dtb_path, std::string_view
 auto scaffold_cfu_plugin(std::string_view name, std::string_view output) -> bool;
 
 /**
+ * @brief Generate a starter RTL parity target plugin project or single C file.
+ *
+ * If output is empty, generates into a directory named `{name}_parity`.
+ * If output is "-", writes the C plugin template to standard output.
+ * If output ends in ".c", writes just the C plugin source file.
+ */
+auto scaffold_parity_plugin(std::string_view name, std::string_view output) -> bool;
+
+/**
  * @brief Generate a starter CPU model configuration file.
  *
  * If output is empty or "-", writes the configuration to standard output.

@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -75,16 +76,19 @@ class ExternalMmioDevice : public memory::MmioDevice {
  * @param registry PlatformDeviceRegistry to register the compatible string and factory into.
  * @return True on successful load and registration.
  */
-auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceRegistry& registry)
-    -> bool;
+auto load_external_device_plugin(std::string_view path_and_args, PlatformDeviceRegistry& registry,
+                                 const std::filesystem::path& config_dir = {}) -> bool;
 
 /**
- * @brief Resolves a logical plugin name or path into an absolute file path.
- * Searches current directory, plugins/, executable directory, and SIMRV_PLUGIN_PATH.
- * @param name_or_path Logical name (e.g. "mmc", "example-mmc") or filename/path.
+ * @brief Resolves a logical extension/plugin name or path into an absolute file path.
+ * Delegates to simrv::util::resolve_extension_path().
+ * @param name_or_path Logical name (e.g. "mmc", "mydevice") or filename/path.
+ * @param config_dir Optional directory of the originating .cfg file for relative lookup.
  * @return Resolved absolute filesystem path if found, or std::nullopt.
  */
-auto resolve_device_plugin_path(std::string_view name_or_path) -> std::optional<std::string>;
+auto resolve_device_plugin_path(std::string_view name_or_path,
+                                const std::filesystem::path& config_dir = {})
+    -> std::optional<std::string>;
 
 /**
  * @brief Auto-discovers and loads an external device plugin matching a DeviceTree compatible

@@ -76,7 +76,7 @@ separate `build/rv32-release/simrv` target is primarily retained for strict-widt
 | Explore Linux with the Alpine/JWM desktop | [Full-System Linux](linux.md) |
 | Build or boot a serial Buildroot guest | [Buildroot image workflow](linux.md#generic-buildroot-profile) |
 | Build and validate SimRV from source | [Install and build](install.md#build-from-source) and [release validation workflow](ga-workflow.md) |
-| Create a CPU preset or custom SoC device | [Extending CPU presets and MMIO platforms](../hardware/extending-platforms.md) |
+| Create a CPU preset, device, CFU, or parity extension | [Extending CPU presets and extensions](../hardware/extending-platforms.md#quick-start-create-and-use-an-extension) |
 | Compare architectural or cycle-level behavior | [RTL parity extensions](../hardware/rtl_parity.md) |
 
 ### Installing System-Wide
@@ -154,6 +154,29 @@ simrv -m program.elf
 | `--mission <file.mission>` | Load an editable classroom lesson with instructional steps and named checkpoints in the interactive TUI. |
 | `--version` | Display version and build information. |
 | `-h, --help` | Show full command-line help message. |
+
+### Host profiling
+
+Use `simrv profile` to run a normal SimRV command under a host CPU profiler. The `perf` adapter
+records sampled call stacks; the `callgrind` adapter records instruction costs for detailed
+call-tree analysis. These measure host execution time and work, not guest HPM events.
+
+```sh
+simrv profile --adapter perf --output /tmp/simrv.perf.data -- \
+  --cli --config ./my-platform.cfg \
+  --dtb ./platform.dtb \
+  -m ./guest.elf
+perf report -i /tmp/simrv.perf.data
+
+simrv profile --adapter callgrind --output /tmp/simrv.callgrind.out -- \
+  --cli --config ./my-platform.cfg \
+  --dtb ./platform.dtb \
+  -m ./guest.elf
+callgrind_annotate /tmp/simrv.callgrind.out
+```
+
+Profiling tools add overhead, especially Callgrind. Compare profiled runs only with runs using the
+same adapter and settings. Install `perf` or Valgrind separately on the host.
 
 `--log-format` controls simulator diagnostic messages only. JSON diagnostic output uses one record
 per line; `json-pretty` is intended for interactive inspection. It does not change the independent
@@ -588,12 +611,29 @@ The `simrv-benchmark` suite measures simulation throughput (KIPS/MIPS), memory f
 simrv-benchmark --suite realworld
 
 # Compare performance against Spike and export JSON metrics, including L1 cache statistics
-simrv-benchmark --suite realworld --spike "$(which spike)" --json results.json
+simrv-benchmark --suite realworld --spike "$(which spike)" \
+  --isa rv64gc_zicsr_zifencei_zicntr --json results.json
+
+# Benchmark IA and CA independently, then compare their throughput
+simrv-benchmark --mode fast --runs 5 --warmup 1 --limit 100000 workload.elf --json ia.json
+simrv-benchmark --mode cycle-accurate --runs 5 --warmup 1 --limit 100000 workload.elf --json ca.json
+simrv-benchmark compare ia.json ca.json --allow-mode-change
+
+# Compare process-level runs against Spike with an explicit shared ISA
+simrv-benchmark --suite realworld --spike "$(which spike)" \
+  --isa rv64gc_zicsr_zifencei_zicntr --json results.json
+
+# Compare saved SimRV reports
+simrv-benchmark compare baseline.json candidate.json
+simrv-benchmark compare baseline.json candidate.json --allow-incompatible
 ```
 
 The JSON report's `simrv.cache.available` field is `true` for cycle-accurate runs and `false`
 otherwise. Cache metric fields remain numeric in either case; interpret them only when `available`
 is `true`.
+
+For ACT4 and vector runner prerequisites and examples, see the
+[verification runner guide](verification.md).
 
 ---
 

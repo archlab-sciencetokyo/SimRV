@@ -2,7 +2,7 @@
 name: Bug report
 about: Tell us when SimRV does something unexpected
 title: ''
-labels: ''
+labels: 'type:bug'
 assignees: ''
 
 ---
